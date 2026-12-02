@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Destroyer</title>
+<style>
+  :root { --bg: #0b0910; --fg: #e9e4f0; --muted: #9a93a8; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+  canvas { height: min(92vh, calc(100vw * 16 / 9)); aspect-ratio: 9 / 16; width: auto; max-width: 100vw; display: block; background: #000; cursor: pointer; }
+  .bar { display: flex; gap: 10px; align-items: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+  button { background: none; border: 1px solid #3a3446; color: var(--fg); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  input[type=range] { width: min(60vw, 320px); }
+  body.capture { display: block; } body.capture .bar { display: none; }
+  body.capture canvas { height: 1280px; width: 720px; }
+</style>
+</head>
+<body>
+<canvas id="c" width="720" height="1280" aria-label="Animated scene: a blue god rises from a golden chariot, the warrior bows, and the camera pulls back to reveal a cosmic form"></canvas>
+<div class="bar"><button id="play">Pause</button><input id="seek" type="range" min="0" max="15.65" step="0.01" value="0"><span id="time">0.00 s</span></div>
+<script src="palette.js"></script>
+<script>
+"use strict";
+const W = 720, H = 1280, DURATION = 15.65, CUT = 4.6667;
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+
+/* ---------- helpers ---------- */
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+const smooth = k => k * k * (3 - 2 * k);
+const ramp = (t, a, b) => smooth(clamp((t - a) / (b - a)));
+function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
+// Catmull-Rom through [[t, v], ...]; v may be a number or an array of numbers.
+function key(t, ks) {
+  if (t <= ks[0][0]) return ks[0][1];
+  const n = ks.length; if (t >= ks[n - 1][0]) return ks[n - 1][1];
+  let i = 0; while (t > ks[i + 1][0]) i++;
+  const p0 = ks[Math.max(0, i - 1)], p1 = ks[i], p2 = ks[i + 1], p3 = ks[Math.min(n - 1, i + 2)];
+  const u = (t - p1[0]) / (p2[0] - p1[0]);
+  const cr = (a, b, c, d) => { const m1 = (c - a) / 2, m2 = (d - b) / 2, u2 = u * u, u3 = u2 * u;
+    return (2*u3 - 3*u2 + 1) * b + (u3 - 2*u2 + u) * m1 + (-2*u3 + 3*u2) * c + (u3 - u2) * m2; };
+  if (Array.isArray(p1[1])) return p1[1].map((_, j) => cr(p0[1][j], p1[1][j], p2[1][j], p3[1][j]));
+  return cr(p0[1], p1[1], p2[1], p3[1]);
+}
+function poly(pts, fill, stroke, lw) {
+  ctx.beginPath(); ctx.moveTo(pts[0], pts[1]);
+  for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+  ctx.closePath(); if (fill) { ctx.fillStyle = fill; ctx.fill(); } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 2; ctx.stroke(); }
+}
+// Smooth closed shape through points (quadratic midpoints)
+function blob(pts, fill, stroke, lw) {
+  const n = pts.length / 2; ctx.beginPath();
+  const mx = i => (pts[(2*i) % (2*n)] + pts[(2*i + 2) % (2*n)]) / 2, my = i => (pts[(2*i + 1) % (2*n)] + pts[(2*i + 3) % (2*n)]) / 2;
+  ctx.moveTo(mx(n - 1), my(n - 1));
+  for (let i = 0; i < n; i++) ctx.quadraticCurveTo(pts[2*i], pts[2*i + 1], mx(i), my(i));
+  ctx.closePath(); if (fill) { ctx.fillStyle = fill; ctx.fill(); } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 2; ctx.stroke(); }
+}
+function ell(x, y, rx, ry, fill, stroke, lw, rot = 0) {
+  ctx.beginPath(); ctx.ellipse(x, y, Math.abs(rx), Math.abs(ry), rot, 0, Math.PI * 2);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 2; ctx.stroke(); }
+}
+function lg(x0, y0, x1, y1, stops) { const g = ctx.createLinearGradient(x0, y0, x1, y1); stops.forEach((c, i) => g.addColorStop(i / (stops.length - 1), c)); return g; }
+function rg(x, y, r0, r1, stops) { const g = ctx.createRadialGradient(x, y, r0, x, y, r1); stops.forEach((c, i) => g.addColorStop(i / (stops.length - 1), c)); return g; }
+function line(x0, y0, x1, y1, c, w) { ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.strokeStyle = c; ctx.lineWidth = w; ctx.lineCap = "round"; ctx.stroke(); }
+const INK = "#3a2412";
+
+/* ---------- measured backdrop: 12 horizontal colour bands per frame ---------- */
+const PAL = (window.PALETTE || []).map(r => { const a = []; for (let i = 0; i < 12; i++) { const v = parseInt(r.slice(i*6, i*6 + 6), 16); a.push([v >> 16, (v >> 8) & 255, v & 255]); } return a; });
+function backdrop(t) {
+  if (!PAL.length) { ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H); return; }
+  const f = clamp(t * 12, 0, PAL.length - 1);
+  let i = Math.floor(f), k = f - i, j = Math.min(PAL.length - 1, i + 1);
+  // never blend across the hard cut
+  if (t < CUT && j / 12 >= CUT) k = 0; if (t >= CUT && i / 12 < CUT) { i = j; k = 0; }
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  for (let b = 0; b < 12; b++) {
+    const c = PAL[i][b].map((v, n) => Math.round(lerp(v, PAL[j][b][n], k)));
+    g.addColorStop((b + 0.5) / 12, `rgb(${c})`);
+  }
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+}
+
+/* =================================================================
+   SHARED PROPS
+   ================================================================= */
+function wheel(cx, cy, r, tilt, spin, detail = 1) {
+  ctx.save(); ctx.translate(cx, cy); ctx.scale(tilt, 1);
+  ell(0, 0, r * 1.04, r * 1.04, "#b9740c");
+  ell(0, 0, r, r, lg(-r, -r, r, r, ["#fff27a", "#ffd21c", "#e89a06"]), INK, 3 / tilt);
+  ell(0, 0, r * 0.84, r * 0.84, "#c97a08", INK, 2 / tilt);
+  ell(0, 0, r * 0.8, r * 0.8, lg(-r, -r, r, r, ["#ffe35a", "#f1b20e"]));
+  if (detail) for (let i = 0; i < 12; i++) {
+    const a = spin + i * Math.PI / 6, a1 = a - 0.11, a2 = a + 0.11;
+    poly([Math.cos(a1) * r * 0.22, Math.sin(a1) * r * 0.22, Math.cos(a) * r * 0.8, Math.sin(a) * r * 0.8, Math.cos(a2) * r * 0.22, Math.sin(a2) * r * 0.22],
+      i % 2 ? "#ffd83a" : "#e9a70d", INK, 1.5 / tilt);
+  }
+  ell(0, 0, r * 0.26, r * 0.26, "#f7c21a", INK, 2 / tilt);
+  ell(0, 0, r * 0.12, r * 0.12, "#fff0a0", INK, 1.5 / tilt);
+  ctx.restore();
+}
+function parasol(cx, cy, rx, ry) {
+  // fringe
+  ctx.save();
+  for (let i = -12; i <= 12; i++) { const x = cx + i * rx / 12.5, y = cy + ry * 0.55 * Math.sqrt(1 - Math.min(1, (i / 12.5) ** 2));
+    ell(x, y + ry * 0.35, rx / 22, ry * 0.28, "#3fb0a3", "#1e5d5a", 1); }
+  ell(cx, cy + ry * 0.25, rx, ry * 0.75, "#3a2a10");
+  ell(cx, cy, rx, ry * 0.7, lg(cx, cy - ry, cx, cy + ry, ["#fff59a", "#ffd51e", "#e9a10a"]), INK, 2);
+  for (let i = -6; i <= 6; i++) { const x = cx + i * rx / 7;
+    ell(x, cy - ry * 0.25 + Math.abs(i) * ry * 0.03, rx / 9, ry * 0.35, "#ffe146", "#b37a06", 1.2); }
+  ell(cx, cy - ry * 0.55, rx * 0.42, ry * 0.42, lg(cx, cy - ry, cx, cy, ["#fff7b0", "#ffd21c"]), INK, 1.5);
+  ell(cx, cy - ry * 0.95, rx * 0.1, ry * 0.25, "#ffd21c", INK, 1.2);
+  ctx.restore();
+}
+function horse(x, y, s, phase, dark) {
+  // facing left; (x, y) = ground under the chest
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  const body = dark ? "#cfd3dc" : "#f4f5f8", shade = dark ? "#8a90a0" : "#b7bdc9";
+  const legs = [[-38, 0.0], [-22, 1.6], [38, 0.8], [52, 2.4]];
+  for (const [lx, ph] of legs) { const sw = Math.sin(phase + ph) * 6;
+    line(lx, -95, lx + sw, -10, shade, 11); line(lx + sw, -10, lx + sw - 4, 0, "#5a4a3c", 10); }
+  blob([-70, -150, 0, -160, 75, -150, 85, -110, 60, -85, -40, -82, -75, -105], body, "#4b4d5a", 2);
+  blob([-62, -150, -95, -215, -118, -228, -140, -205, -112, -160, -78, -118], body, "#4b4d5a", 2);
+  ell(-136, -212, 16, 11, body, "#4b4d5a", 2, -0.5);
+  poly([-104, -232, -98, -258, -92, -230], body, "#4b4d5a", 1.5);
+  blob([-96, -230, -70, -210, -55, -160, -70, -150, -88, -190], "#9aa1b3");
+  blob([85, -140, 110, -120, 116, -70, 100, -66, 92, -110], "#9aa1b3");
+  // harness
+  line(-70, -150, 40, -150, "#a5631c", 6); line(-30, -158, -30, -86, "#d79a24", 8);
+  ctx.restore();
+}
+function pebbles(t, seed, x0, y0, x1, y1, n, scale, col) {
+  const r = rng(seed); ctx.fillStyle = col;
+  for (let i = 0; i < n; i++) { const x = lerp(x0, x1, r()), y = lerp(y0, y1, r() ** 1.6), s = (2 + r() * 6) * scale * (0.4 + (y - y0) / (y1 - y0 + 1));
+    ell(x, y, s * 1.3, s * 0.6, col); }
+}
+
+/* =================================================================
+   SCENE 1  (0 – 4.67 s): Krishna rises out of the chariot
+   ================================================================= */
+function krishna(x, y, s, open, t) {
+  // origin = head centre
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  const skin = "#5fb6e6", skinD = "#3b84c0";
+  // halo + crown
+  ell(0, -8, 40, 40, "rgba(255,215,60,0.35)", "#e2a514", 3);
+  // flowing scarf behind
+  const wv = k => Math.sin(t * 3 + k) * 8;
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "#2e8f8d"; ctx.lineWidth = 9;
+  ctx.beginPath(); ctx.moveTo(-40, 70); ctx.bezierCurveTo(-90 - 40 * open, 90 + wv(0), -120 - 60 * open, 150 + wv(1), -140 - 70 * open, 190 + wv(2)); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(40, 70); ctx.bezierCurveTo(110 + 60 * open, 70 + wv(1), 170 + 80 * open, 100 + wv(2), 230 + 60 * open, 110 + wv(3)); ctx.stroke();
+  // legs / dhoti
+  blob([-30, 140, 30, 140, 40, 240, 28, 340, 8, 400, -12, 400, -30, 330, -38, 230], lg(0, 140, 0, 400, ["#f8e27a", "#bfe8c8", "#7fd0e6"]), INK, 2);
+  blob([-10, 150, 30, 150, 50, 230, 20, 240], "#ef5a1e");
+  ell(-8, 410, 14, 8, skin, INK, 1.5); ell(14, 406, 13, 7, skin, INK, 1.5);
+  // torso armour
+  blob([-46, 40, 46, 40, 52, 100, 40, 150, -40, 150, -52, 100], "#9c7a48", INK, 2);
+  for (let i = 0; i < 4; i++) line(-38, 70 + i * 18, 38, 70 + i * 18, "#6e5228", 2);
+  line(-40, 140, 40, 140, "#d23c1e", 6);
+  // arms (open = spread)
+  const ax = 55 + 40 * open, ay = 110 - 30 * open;
+  ctx.strokeStyle = INK; ctx.lineWidth = 16;
+  ctx.beginPath(); ctx.moveTo(-44, 50); ctx.quadraticCurveTo(-60 - 20 * open, 100, -ax - 10, ay + 10); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(44, 50); ctx.quadraticCurveTo(60 + 20 * open, 100, ax + 10, ay); ctx.stroke();
+  ctx.strokeStyle = skin; ctx.lineWidth = 12;
+  ctx.beginPath(); ctx.moveTo(-44, 50); ctx.quadraticCurveTo(-60 - 20 * open, 100, -ax - 10, ay + 10); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(44, 50); ctx.quadraticCurveTo(60 + 20 * open, 100, ax + 10, ay); ctx.stroke();
+  ell(-ax - 16, ay + 12, 12, 8, skin, INK, 1.5); ell(ax + 16, ay, 12, 8, skin, INK, 1.5);
+  line(-50, 70, -54, 80, "#e6b120", 6); line(50, 70, 54, 80, "#e6b120", 6);
+  // neck + head
+  ctx.fillStyle = skinD; ctx.fillRect(-9, 18, 18, 24);
+  ell(0, 0, 21, 25, skin, INK, 2);
+  line(-8, -2, -2, -1, "#1d3550", 2); line(4, -1, 10, -2, "#1d3550", 2); line(-3, 12, 4, 12, "#2a5f88", 2);
+  // hair + crown
+  blob([-22, -6, -24, 30, -32, 50, -18, 40, -14, -10], "#1c2c4a");
+  poly([-18, -18, -14, -52, -6, -44, 0, -66, 6, -44, 14, -52, 18, -18], "#f1c21b", INK, 2);
+  ell(0, -36, 5, 7, "#2fa7a0");
+  line(-30, 40, 30, 40, "#e4b521", 5);
+  ctx.restore();
+}
+function arjunaBack(x, y, s) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  // quiver
+  poly([40, -10, 70, -60, 82, -52, 56, 10], "#7a4a1c", INK, 2);
+  for (let i = 0; i < 4; i++) line(60 + i * 5, -55 - i * 2, 74 + i * 5, -90 - i * 4, "#d9d2c0", 2);
+  blob([-70, 50, 70, 50, 95, 150, 100, 260, -90, 260, -95, 150], "#5a9fc4", INK, 2);
+  blob([-80, 40, -30, 30, -20, 80, -90, 100], "#c8dce8", INK, 2);
+  blob([30, 30, 85, 40, 95, 100, 25, 80], "#c8dce8", INK, 2);
+  blob([-50, -10, 50, -10, 60, 90, 0, 110, -60, 90], "#4b2a16");
+  ell(0, -20, 34, 38, "#d8e2ea", INK, 2);
+  poly([-10, -60, 0, -100, 14, -60], "#d8e2ea", INK, 2);
+  blob([20, -50, 50, -80, 56, -50, 34, -30], "#e6eef4", INK, 1.5);
+  blob([-80, 250, 100, 250, 110, 340, -90, 340], "#e0531c", INK, 2);
+  ctx.restore();
+}
+function scene1(t) {
+  backdrop(t);
+  // sky clouds
+  const cl = rng(7);
+  for (let i = 0; i < 9; i++) {
+    const cx = cl() * 760 - 20 + t * 4, cy = 80 + cl() * 380, w = 120 + cl() * 220;
+    ctx.globalAlpha = 0.55;
+    blob([cx - w, cy + 20, cx - w * 0.5, cy - 30, cx - w * 0.1, cy - 10, cx + w * 0.3, cy - 45, cx + w, cy + 10, cx + w * 0.2, cy + 35], i % 2 ? "#f3874e" : "#f9a463");
+    ctx.globalAlpha = 1;
+  }
+  // distant mesas
+  blob([0, 560, 120, 520, 260, 540, 380, 515, 520, 545, 720, 525, 720, 640, 0, 640], "#e4a08a");
+  // ground
+  ctx.fillStyle = lg(0, 600, 0, H, ["#b48a45", "#9b6b2e", "#7a5324", "#5b3f1d"]); ctx.fillRect(0, 610, W, H - 610);
+  pebbles(t, 11, 0, 900, 720, 1260, 34, 1.4, "#5a3f22");
+  // horses
+  const ph = t * 5;
+  horse(205, 1000, 1.9, ph, true); horse(95, 985, 1.85, ph + 1.3, false); horse(-10, 975, 1.8, ph + 0.6, true);
+  // yoke pole
+  line(0, 805, 330, 800, "#6b3d1a", 16); line(0, 805, 330, 800, "#a36a2a", 8);
+  // Krishna rises: head path measured from the reference (screen px)
+  const [hx, hy] = key(t, [[0, [355, 300]], [1, [290, 270]], [2, [268, 250]], [3, [255, 200]], [4, [245, 185]], [4.67, [240, 180]]]);
+  const open = ramp(t, 0.6, 2.6);
+  krishna(hx, hy, 1.0, open, t);
+  // chariot body (in front of Krishna's legs early on)
+  blob([300, 650, 470, 560, 720, 520, 720, 1010, 470, 1010, 330, 860], lg(300, 560, 720, 1000, ["#ffe56a", "#ffc414", "#e18e06"]), INK, 3);
+  ctx.strokeStyle = "#d0461c"; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(330, 700); ctx.bezierCurveTo(470, 640, 600, 820, 720, 900); ctx.stroke();
+  ctx.strokeStyle = "#a96d06"; ctx.lineWidth = 3;
+  for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.arc(420 + i * 70, 760 + i * 30, 26, 0.3, 4.5); ctx.stroke(); }
+  // front dome ornament
+  ell(468, 560, 66, 74, lg(420, 500, 520, 630, ["#fff28a", "#f6be12", "#d78a06"]), INK, 3);
+  poly([450, 490, 468, 455, 486, 490], "#ffd21c", INK, 2);
+  // Arjuna (back view) at the reins
+  arjunaBack(632, 330, 1.0);
+  // rear rail
+  blob([600, 520, 720, 470, 720, 760, 610, 760], lg(600, 480, 720, 760, ["#ffe14a", "#e6a10c"]), INK, 3);
+  // big wheel
+  wheel(338, 930, 162, 0.78, 0.15 + t * 0.02);
+  // parasol
+  parasol(585, 108, 175, 48);
+}
+
+/* =================================================================
+   WORLD B (4.67 – 15.65 s): close-up of Arjuna, pull-back, cosmic form
+   Units: Arjuna's head (crown to chin) = 100. Origin = his face.
+   ================================================================= */
+function arjunaFront(t, eyesClosed, bow) {
+  const skin = "#f6d98c", skinD = "#d9b265";
+  ctx.save(); ctx.translate(0, 40); ctx.scale(0.9, 1.55); ctx.translate(0, -40);
+  // long hair behind
+  blob([-62, -30, 62, -30, 74, 40, 66, 95, 30, 70, -30, 70, -66, 95, -74, 40], "#5a3418");
+  // lower body: orange dhoti + red sash
+  blob([-120, 300, 120, 300, 140, 660, -140, 660], lg(0, 300, 0, 660, ["#f0a020", "#e3561a", "#c43c14"]), INK, 3);
+  blob([-120, 300, -40, 300, -60, 660, -130, 660], "#fff3d0", INK, 2);
+  poly([30, 300, 180, 430, 168, 446, 20, 330], "#c8241c", INK, 2);
+  // torso armour
+  blob([-120, 90, 120, 90, 130, 200, 110, 300, -110, 300, -130, 200], lg(-120, 90, 120, 300, ["#8ed0ea", "#5aa8cf", "#3c86b4"]), INK, 3);
+  // strap
+  poly([-90, 90, -60, 90, 110, 290, 80, 300], "#7a4824", INK, 2);
+  // pauldrons
+  blob([-170, 140, -150, 90, -80, 80, -60, 120, -110, 150], "#bfe3f3", INK, 3);
+  blob([170, 140, 150, 90, 80, 80, 60, 120, 110, 150], "#bfe3f3", INK, 3);
+  // arms (white sleeves with blue bands) meeting at the hands
+  blob([-165, 140, -120, 140, -70, 220, -20, 250, -40, 290, -110, 260, -170, 200], "#f7f9fb", INK, 3);
+  blob([165, 140, 120, 140, 70, 220, 20, 250, 40, 290, 110, 260, 170, 200], "#f7f9fb", INK, 3);
+  for (const sx of [-1, 1]) { line(sx * 150, 160, sx * 120, 230, "#9ccde6", 10); line(sx * 110, 205, sx * 85, 265, "#9ccde6", 10); }
+  // namaste hands
+  blob([-34, 250, -10, 140, 0, 130, 10, 140, 34, 250, 0, 262], skin, INK, 3);
+  line(0, 140, 0, 255, "#b58a45", 2);
+  // belt + buckle
+  ctx.fillStyle = "#dff1f8"; ctx.fillRect(-115, 285, 230, 30); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.strokeRect(-115, 285, 230, 30);
+  ell(0, 300, 26, 26, "#f2c12a", INK, 2); ell(0, 300, 14, 14, "#bfe6f6", INK, 2);
+  // neck
+  ctx.fillStyle = skinD; ctx.fillRect(-22, 40, 44, 55);
+  ctx.restore();
+  // head (tilts down when bowing)
+  ctx.save(); ctx.rotate(-bow * 0.25); ctx.translate(0, bow * 10);
+  ell(0, 8, 37, 46, skin, INK, 3);
+  blob([-38, -10, -48, 40, -40, 80, -32, 30], "#5a3418");
+  // eyes
+  if (eyesClosed) { line(-22, 4, -8, 6, INK, 3); line(8, 6, 22, 4, INK, 3); }
+  else { ell(-15, 4, 7, 4, "#fff"); ell(15, 4, 7, 4, "#fff"); ell(-13, 3, 3, 3, INK); ell(17, 3, 3, 3, INK); line(-24, -6, -6, -4, INK, 3); line(6, -4, 24, -6, INK, 3); }
+  // moustache + beard
+  blob([-30, 30, -10, 24, 0, 28, 10, 24, 30, 30, 40, 20, 34, 38, 0, 34, -34, 38, -40, 20], "#3a2210");
+  blob([-10, 46, 10, 46, 0, 56], "#3a2210");
+  // helmet
+  blob([-44, -6, -46, -50, -20, -86, 20, -86, 46, -50, 44, -6, 20, -20, -20, -20], lg(0, -90, 0, -6, ["#ffffff", "#d6e6f0", "#a9c3d6"]), INK, 3);
+  poly([-12, -86, 0, -112, 12, -86], "#eaf3f8", INK, 2);
+  blob([-8, -64, 0, -84, 8, -64, 0, -40], "#2f5fd0", "#163070", 2);
+  blob([36, -60, 70, -90, 82, -60, 60, -30, 44, -30], "#eef6fb", INK, 2);
+  blob([-36, -60, -64, -84, -74, -56, -50, -30], "#eef6fb", INK, 2);
+  ctx.restore();
+}
+function chariotB(t) {
+  // Everything in Arjuna units (head = 100, origin = his face). Measured at 9.0 s and 10.0 s.
+  ctx.lineCap = "round";
+  ctx.strokeStyle = INK; ctx.lineWidth = 46;
+  ctx.beginPath(); ctx.moveTo(370, 200); ctx.bezierCurveTo(400, -80, 400, -290, 140, -280); ctx.stroke();
+  ctx.strokeStyle = lg(140, -290, 400, 200, ["#fff27a", "#ffd21c", "#e39a08"]); ctx.lineWidth = 36; ctx.stroke();
+  parasol(100, -245, 240, 58);
+  // red seat at the back (left)
+  blob([-320, 50, -150, 40, -130, 200, -330, 210], lg(-320, 40, -130, 210, ["#ff5a7a", "#d01a3c", "#8a0c24"]), INK, 4);
+  ell(-230, 90, 50, 26, "rgba(255,190,210,0.55)");
+  // corner pillars with red discs
+  for (const px of [-360, 300]) {
+    blob([px - 26, -60, px + 26, -60, px + 30, 220, px - 30, 220], lg(px - 30, -60, px + 30, 220, ["#ffe14a", "#e6a10c"]), INK, 4);
+    ell(px, 10, 36, 40, "#d0182e", INK, 4); ell(px - 10, -2, 12, 14, "rgba(255,170,190,0.7)");
+    ell(px, -70, 22, 22, "#ffd21c", INK, 3);
+  }
+}
+function chariotFront(t) {
+  // body side + front rail, wheels, pole and horses (drawn over Arjuna's legs)
+  const ph = t * 6;
+  ctx.save(); ctx.translate(0, 130);
+  line(-540, 360, -1040, 335, "#7a4a1c", 22);
+  for (let i = 3; i >= 0; i--) horse(-640 - i * 105, 560 - (i % 2) * 8, 1.15, ph + i * 0.9, i % 2 === 0);
+  blob([-560, 140, 660, 120, 680, 420, -540, 430], lg(0, 120, 0, 430, ["#ffe96a", "#ffc414", "#e08b06"]), INK, 5);
+  ctx.strokeStyle = "#cf461c"; ctx.lineWidth = 7;
+  ctx.beginPath(); ctx.moveTo(-530, 190); ctx.bezierCurveTo(-200, 150, 250, 260, 650, 170); ctx.stroke();
+  ctx.strokeStyle = "#b07008"; ctx.lineWidth = 5;
+  for (let i = 0; i < 5; i++) { ctx.beginPath(); ctx.arc(-380 + i * 230, 320, 50, 0.4, 4.6); ctx.stroke(); }
+  // front curl
+  ctx.strokeStyle = INK; ctx.lineWidth = 40; ctx.beginPath(); ctx.moveTo(-540, 250); ctx.bezierCurveTo(-680, 210, -720, 360, -610, 390); ctx.stroke();
+  ctx.strokeStyle = "#ffd21c"; ctx.lineWidth = 28; ctx.stroke();
+  wheel(230, 370, 120, 0.6, 0.3 + t * 0.4);
+  wheel(-60, 385, 170, 0.92, 0.2 + t * 0.4);
+  ctx.restore();
+}
+// camera keyframes, measured from the reference: screen position of Arjuna's face and his head height (px)
+const CAM = [
+  [4.67, [452, 382, 250]], [5.5, [455, 378, 262]], [6.3, [470, 374, 278]], [7.0, [495, 375, 285]], [7.25, [520, 377, 285]],
+  [7.5, [495, 390, 284]], [7.75, [450, 420, 270]], [8.0, [390, 480, 255]], [8.25, [360, 525, 235]], [8.5, [318, 555, 172]],
+  [8.75, [330, 585, 150]], [9.0, [345, 640, 130]], [9.25, [335, 652, 102]], [9.5, [355, 654, 76]], [9.75, [372, 654, 59]],
+  [10.0, [360, 654, 45]], [10.25, [332, 670, 30]], [10.5, [345, 728, 18]], [10.75, [345, 736, 12]], [11.0, [332, 760, 8]],
+  [11.5, [345, 860, 5]], [12.0, [358, 968, 4]], [13.0, [360, 1040, 3.6]], [15.65, [360, 1056, 3.5]],
+];
+const HORIZON = [[4.67, 760], [6.3, 760], [7.0, 720], [7.75, 750], [8.25, 800], [8.75, 765], [9.0, 760], [9.5, 714], [10.25, 714], [10.5, 744], [10.75, 760], [11.0, 762], [11.5, 860], [12.0, 975], [13.0, 1030], [15.65, 1040]];
+// cosmic figure placement: [base x, base y, scale], measured from the reference
+const COSMIC = [[10.8, [-120, 760, 1.55]], [11.0, [-60, 760, 1.5]], [11.25, [200, 800, 1.3]], [11.5, [300, 870, 1.12]], [11.75, [350, 920, 1.05]], [12.0, [360, 975, 1.0]], [13.0, [360, 1028, 1.0]], [15.65, [360, 1034, 1.01]]];
+
+function sky(t) {
+  // sparkles / stars, fading in as the sky turns to space
+  const r = rng(3), space = ramp(t, 9.8, 11.2);
+  for (let i = 0; i < 160; i++) {
+    const x = r() * W, y = r() * H * 0.85, s = r() * 2 + 0.4, tw = 0.5 + 0.5 * Math.sin(t * 4 + i);
+    const a = (i < 40 ? 0.35 * ramp(t, 4.7, 5.2) * (1 - ramp(t, 7.0, 8.0)) : 0) + space * 0.9;
+    if (a <= 0.01) continue; ctx.globalAlpha = a * tw; ell(x, y, s, s, "#ffffff"); }
+  ctx.globalAlpha = 1;
+  if (space > 0) {
+    // nebula clouds
+    ctx.globalCompositeOperation = "screen";
+    const neb = [[520, 230, 260, "rgba(150,60,200,", 0.55], [620, 120, 120, "rgba(255,240,255,", 0.5], [180, 420, 300, "rgba(40,90,200,", 0.5],
+      [600, 500, 260, "rgba(60,140,220,", 0.45], [300, 160, 220, "rgba(220,60,160,", 0.35]];
+    const nf = space * (1 - 0.85 * ramp(t, 11.3, 12.0));
+    for (const [x, y, rr, c, a] of neb) { ctx.fillStyle = rg(x, y, 0, rr, [c + a * nf + ")", c + "0)"]); ctx.fillRect(0, 0, W, H); }
+    ctx.globalCompositeOperation = "source-over";
+  }
+}
+function ground(t, hz, s) {
+  // ground plane below horizon with perspective pebbles
+  const dark = ramp(t, 10.4, 11.6);
+  const r = rng(21);
+  for (let i = 0; i < 90; i++) {
+    const gx = (r() - 0.5) * 2, gz = r();
+    const y = hz + (H - hz) * gz ** 1.7; if (y < hz + 2) continue;
+    const size = (1.5 + 6 * gz ** 1.7) * (1 + r());
+    ctx.globalAlpha = (1 - dark * 0.8) * clamp((y - hz) / 40);
+    ell(360 + gx * 420 * (0.3 + gz) + (r() - 0.5) * 200, y, size * 1.4, size * 0.55, "#6e4f2c");
+  }
+  ctx.globalAlpha = 1;
+}
+function cosmic(t, bx, by, sc, alpha) {
+  if (alpha <= 0) return;
+  ctx.save(); ctx.globalAlpha = alpha; ctx.translate(bx, by); ctx.scale(sc, sc);
+  const pulse = 0.5 + 0.5 * Math.sin(t * 2.2);
+  // red / magenta swirl aura
+  ctx.globalCompositeOperation = "screen";
+  ctx.globalCompositeOperation = "source-over";
+  ctx.fillStyle = rg(0, -600, 200, 700, ["rgba(5,8,30,0)", "rgba(5,8,30,0.55)", "rgba(5,8,30,0.9)"]); ctx.fillRect(-700, -1400, 1400, 1400);
+  ctx.globalCompositeOperation = "screen";
+  ctx.fillStyle = rg(0, -880, 170, 360, ["rgba(255,30,80,0)", "rgba(255,30,70,0.95)", "rgba(200,0,60,0.4)", "rgba(120,0,60,0)"]); ell(0, -880, 360, 330);
+  ctx.globalCompositeOperation = "source-over";
+  // cobra hood
+  for (let i = -3; i <= 3; i++) { const x = i * 58, y = -930 + Math.abs(i) * 30;
+    blob([x - 40, y + 140, x - 46, y - 10, x - 20, y - 60, x + 20, y - 60, x + 46, y - 10, x + 40, y + 140], i === 0 ? "#e070e8" : "#c050d0", "#4a1060", 2); }
+  ell(0, -930, 150, 120, "rgba(240,140,255,0.35)");
+  // light beam from crown
+  line(0, -1300, 0, -930, "rgba(220,230,255,0.9)", 3);
+  // body of arms (bell shape) behind the torso
+  blob([-200, -640, 200, -640, 290, -420, 330, -120, 330, -20, -330, -20, -330, -120, -290, -420],
+    lg(0, -640, 0, 0, ["#08155a", "#0e2a8c", "#1638b8", "#1a44d0", "#1a44d0", "#8a20d0", "#ff2a6a", "#ffb02a"]), "#0b1240", 3);
+  ctx.strokeStyle = "rgba(10,20,70,0.6)"; ctx.lineWidth = 3;
+  for (let i = -6; i <= 6; i++) { if (i === 0) continue; ctx.beginPath(); ctx.moveTo(i * 30, -600); ctx.quadraticCurveTo(i * 52, -300, i * 52, -20); ctx.stroke(); }
+  // extra arms fanning out
+  for (const sx of [-1, 1]) for (let k = 0; k < 4; k++) {
+    const y0 = -720 + k * 40, x1 = sx * (300 + k * 10), y1 = -560 + k * 90;
+    line(sx * 120, y0, x1, y1, "#0b1240", 30); line(sx * 120, y0, x1, y1, k % 2 ? "#2a62e8" : "#1f50d8", 22);
+    ell(x1 + sx * 16, y1 - 6, 24, 13, "#3a78f0", "#0b1240", 2, sx * 0.5);
+  }
+  // side hands fanning out
+  for (const sx of [-1, 1]) for (let k = 0; k < 6; k++) {
+    const x = sx * (215 + k * 12), y = -560 + k * 75;
+    ell(x, y, 22, 12, "#3a6ae0", "#0b1240", 2, sx * 0.6);
+  }
+  // legs
+  blob([-80, -540, 80, -540, 70, -260, 40, -60, -40, -60, -70, -260], lg(0, -540, 0, -60, ["#1a8cf0", "#18b4ff", "#1f6ae8"]), "#0b1240", 3);
+  ctx.strokeStyle = "rgba(120,230,255,0.8)"; ctx.lineWidth = 3;
+  for (const sx of [-1, 1]) { ctx.beginPath(); ctx.moveTo(sx * 40, -500); ctx.bezierCurveTo(sx * 70, -420, sx * 10, -380, sx * 45, -300); ctx.bezierCurveTo(sx * 70, -240, sx * 20, -200, sx * 35, -120); ctx.stroke(); }
+  // sash
+  blob([-32, -545, 32, -545, 30, -390, 0, -360, -30, -390], lg(0, -545, 0, -360, ["#ffe94a", "#ffb81a", "#ff8a1a"]), "#5a3a06", 2);
+  // torso
+  blob([-110, -790, 110, -790, 95, -640, 70, -545, -70, -545, -95, -640], lg(0, -790, 0, -545, ["#2a5ae0", "#1d3fb8", "#2a78e8"]), "#0b1240", 3);
+  line(-100, -780, 0, -700, "#d4a514", 8); line(100, -780, 0, -700, "#d4a514", 8);
+  ell(0, -700, 26, 26, "#0b1240", "#f2c12a", 6); ell(0, -700, 12, 12, "#5ff0ff");
+  ctx.fillStyle = "#d4a514"; ctx.fillRect(-75, -560, 150, 18);
+  ell(0, -552, 18, 14, "#5ff0ff", "#d4a514", 4);
+  // arms
+  for (const sx of [-1, 1]) {
+    line(sx * 100, -770, sx * 235, -620, "#0b1240", 44); line(sx * 100, -770, sx * 235, -620, "#2a5ae0", 36);
+    line(sx * 160, -705, sx * 172, -692, "#f2c12a", 34);
+    ell(sx * 260, -612, 30, 14, "#3a6ae0", "#0b1240", 2, sx * 0.2);
+  }
+  // raised hand with galaxy (screen-left) and bangles hand (screen-right)
+  line(-150, -760, -235, -870, "#0b1240", 34); line(-150, -760, -235, -870, "#2a5ae0", 26);
+  for (let i = 0; i < 5; i++) ell(-180 - i * 9, -800 - i * 12, 26, 9, null, "#7dffb8", 4, -0.8);
+  for (let i = 0; i < 5; i++) ell(195 + i * 9, -690 - i * 6, 28, 10, null, "#7dffb8", 4, 0.6);
+  // galaxy
+  ctx.save(); ctx.translate(-245, -895); ctx.scale(1, 0.32);
+  ctx.globalCompositeOperation = "screen";
+  ctx.fillStyle = rg(0, 0, 0, 120, ["rgba(255,255,255,0.95)", "rgba(120,220,255,0.6)", "rgba(40,80,200,0)"]); ell(0, 0, 120, 120);
+  ctx.strokeStyle = "rgba(200,240,255,0.85)"; ctx.lineWidth = 5;
+  for (let arm = 0; arm < 3; arm++) { ctx.beginPath();
+    for (let k = 0; k < 60; k++) { const a = arm * 2.09 + k * 0.12 + t * 1.5, rr = 12 + k * 1.8; const x = Math.cos(a) * rr, y = Math.sin(a) * rr; k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+    ctx.stroke(); }
+  ctx.globalCompositeOperation = "source-over"; ctx.restore();
+  // head + crown
+  ctx.fillStyle = "#1d3fb8"; ctx.fillRect(-20, -820, 40, 40);
+  ell(0, -845, 34, 42, lg(0, -880, 0, -800, ["#4aa8ff", "#1e6ae0"]), "#0b1240", 3);
+  ell(-11, -848, 6, 3, "#9ff6ff"); ell(11, -848, 6, 3, "#9ff6ff");
+  poly([-34, -872, -22, -940, 0, -975, 22, -940, 34, -872], lg(0, -975, 0, -872, ["#ffe15a", "#d48a10"]), "#5a3a06", 3);
+  blob([-10, -935, 0, -955, 10, -935, 0, -910], "#5ff0e0", "#0b5a5a", 2);
+  // glowing ground ring + light at the feet
+  ctx.globalCompositeOperation = "screen";
+  ctx.fillStyle = rg(0, 0, 10, 380, ["rgba(255,240,120,1)", "rgba(255,120,40,0.85)", "rgba(255,30,110,0.45)", "rgba(80,0,120,0)"]);
+  ell(0, -20, 380, 160);
+  ell(0, 0, 340, 14, "rgba(255,220,90," + (0.85 + 0.15 * pulse) + ")");
+  ell(0, -24, 34, 46, "rgba(255,240,160,0.75)");
+  ctx.globalCompositeOperation = "source-over";
+  ctx.restore();
+}
+function worldB(t) {
+  backdrop(t);
+  sky(t);
+  const [fx, fy, hh] = key(t, CAM), s = hh / 100, hz = key(t, HORIZON);
+  // horizon line + far mesas fade in once the desert is visible
+  const desert = ramp(t, 6.2, 7.0);
+  if (desert > 0) { ctx.globalAlpha = desert * (1 - ramp(t, 10.3, 11.0));
+    blob([-20, hz, 80, hz - 26, 200, hz - 18, 300, hz - 30, 420, hz - 10, 740, hz - 12, 740, hz + 6, -20, hz + 6], "#e0a48c");
+    ctx.globalAlpha = 1; }
+  if (t > 6.2) ground(t, hz, s);
+  // cosmic figure behind the chariot
+  const [bx, by, bsc] = key(t, COSMIC);
+  cosmic(t, bx, by, bsc, ramp(t, 10.75, 11.05));
+  // dark ground under the cosmic form: rays of shadow
+  const dk = ramp(t, 11.0, 12.0);
+  if (dk > 0) { ctx.globalAlpha = dk;
+    ctx.fillStyle = lg(0, by, 0, H, ["rgba(40,12,40,0.95)", "rgba(16,10,24,0.97)"]); ctx.fillRect(0, by + 8, W, H - by);
+    ctx.globalCompositeOperation = "screen";
+    ctx.fillStyle = rg(bx, by, 10, 360, ["rgba(255,40,70,0.5)", "rgba(120,10,40,0)"]); ctx.fillRect(0, by, W, H - by);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = "rgba(0,0,0,0.35)";
+    for (const d of [-1, 1]) { ctx.beginPath(); ctx.moveTo(bx + d * 6, by + 10); ctx.lineTo(bx + d * 380, H); ctx.lineTo(bx + d * 200, H); ctx.closePath(); ctx.fill(); }
+    ctx.globalAlpha = 1; }
+  // Arjuna + chariot through the camera
+  ctx.save(); ctx.translate(fx, fy); ctx.scale(s, s);
+  chariotB(t);
+  const eyes = t > 6.9, bow = ramp(t, 7.2, 8.0);
+  ctx.save(); ctx.scale(0.6, 0.6); arjunaFront(t, eyes, bow); ctx.restore();
+  chariotFront(t);
+  ctx.restore();
+}
+
+/* ---------- frame ---------- */
+function renderAt(t) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+  ctx.clearRect(0, 0, W, H);
+  if (t < CUT) scene1(t); else worldB(t);
+  // letterbox strip at the bottom, as in the reference
+  ctx.fillStyle = "#000"; ctx.fillRect(0, H - 16, W, 16);
+}
+window.renderAt = renderAt;
+
+/* ---------- playback ---------- */
+const params = new URLSearchParams(location.search);
+if (params.has("capture")) { document.body.classList.add("capture"); renderAt(+params.get("t") || 0); }
+else {
+  const playBtn = document.getElementById("play"), seek = document.getElementById("seek"), label = document.getElementById("time");
+  let playing = !matchMedia("(prefers-reduced-motion: reduce)").matches, t0 = performance.now(), cur = 0;
+  playBtn.textContent = playing ? "Pause" : "Play";
+  const show = t => { renderAt(t); seek.value = t; label.textContent = t.toFixed(2) + " s"; };
+  function frame(now) { if (playing) { cur = ((now - t0) / 1000) % DURATION; show(cur); } requestAnimationFrame(frame); }
+  playBtn.onclick = () => { playing = !playing; playBtn.textContent = playing ? "Pause" : "Play"; t0 = performance.now() - cur * 1000; };
+  seek.oninput = () => { cur = +seek.value; t0 = performance.now() - cur * 1000; show(cur); };
+  cv.onclick = () => { cur = 0; t0 = performance.now(); };
+  show(0); requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
