@@ -1,6 +1,6 @@
 // video-build.ts — build a standalone HTML page that plays a video reference as traced vector frames.
 //
-//   bun video-build.ts --frames ref/frames --shots ref/shots.json --out <dir> [--quality max|high|balanced|light] [--keys <dir>] [--title "Name"]
+//   bun video-build.ts --frames ref/frames --shots ref/shots.json --out <dir> [--quality max|high|balanced|light] [--keys <dir>] [--title "Name"] [--still 2.5]
 //
 // Key frames (every frame at max, every 2nd/6th/12th at high/balanced/light, plus the first and last frame
 // of every shot) are traced with video-trace.ts (reused when already in --keys). Between key frames the
@@ -9,12 +9,13 @@
 // The page exposes `await window.renderAt(t)` for capture, like the other reanimate clones.
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from "fs";
 import { gzipSync } from "zlib";
+import { PNG } from "pngjs";
 import { PRESETS, traceFile, type Quality } from "./video-trace.ts";
 
 const args = process.argv.slice(2);
 const opt = (n: string, d?: string) => { const i = args.indexOf("--" + n); return i >= 0 ? args[i + 1] : d; };
 if (args.includes("--help") || !opt("frames") || !opt("shots") || !opt("out")) {
-  console.log("usage: bun video-build.ts --frames <dir> --shots <shots.json> --out <dir> [--quality max|high|balanced|light] [--keys <dir>] [--title Name]");
+  console.log("usage: bun video-build.ts --frames <dir> --shots <shots.json> --out <dir> [--quality max|high|balanced|light] [--keys <dir>] [--title Name] [--still 2.5]");
   process.exit(0);
 }
 const q = opt("quality", "max") as Quality; if (!PRESETS[q]) throw new Error("unknown quality " + q);
@@ -22,11 +23,21 @@ const framesDir = opt("frames")!, out = opt("out")!, keysDir = opt("keys", `${ou
 const S = JSON.parse(readFileSync(opt("shots")!, "utf8"));
 const every = PRESETS[q].keyEvery;
 
-// key frames per shot
+// key frames per shot: at most every `every` frames, and only once the reference has changed by more than
+// --still (mean absolute RGB difference, 0-255) since the last key. Re-tracing a frame that barely changed
+// only adds tracing shimmer; holding the previous key (moved by the camera) is closer to the reference.
+const STILL = +opt("still", "2.5")!;
+const px = (f: number) => PNG.sync.read(readFileSync(`${framesDir}/${S.files[f]}`)).data;
+function diff(a: Buffer, b: Buffer) { let e = 0, n = 0; for (let o = 0; o < a.length; o += 16) { e += Math.abs(a[o] - b[o]) + Math.abs(a[o + 1] - b[o + 1]) + Math.abs(a[o + 2] - b[o + 2]); n += 3; } return e / n; }
 const keys: number[] = [];
 for (const sh of S.shots) {
-  for (let f = sh.firstFrame; f <= sh.lastFrame; f += every) keys.push(f);
-  if (keys[keys.length - 1] !== sh.lastFrame) keys.push(sh.lastFrame);
+  let last = sh.firstFrame, lastPx = px(last); keys.push(last);
+  for (let f = sh.firstFrame + 1; f < sh.lastFrame; f++) {
+    if (f - last < every) continue;
+    const cur = px(f); if (diff(cur, lastPx) <= STILL) continue;
+    keys.push(f); last = f; lastPx = cur;
+  }
+  if (sh.lastFrame !== sh.firstFrame) keys.push(sh.lastFrame);
 }
 mkdirSync(keysDir, { recursive: true }); rmSync(`${out}/data`, { recursive: true, force: true }); mkdirSync(`${out}/data`, { recursive: true });
 let bytes = 0; const t0 = performance.now();
@@ -111,11 +122,11 @@ function drawKey(b, k, f, sh, alpha) {
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
 }
 function draw(t, b0, b1, a) { // synchronous draw when the bitmaps are ready
-  const f = Math.min(t * R.fps, R.cam.length - 1), { k0, k1, w, sh } = a;
+  const f = Math.min(Math.max(0, t) * R.fps, R.cam.length - 1), { k0, k1, w, sh } = a;
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
   drawKey(b0, k0, f, sh, 1); if (w > 0 && b1) drawKey(b1, k1, f, sh, w);
 }
-window.renderAt = async t => { const f = Math.min(t * R.fps, R.cam.length - 1), a = keysAround(f); draw(t, await bitmap(a.k0), a.w > 0 ? await bitmap(a.k1) : null, a); };
+window.renderAt = async t => { const f = Math.min(Math.max(0, t) * R.fps, R.cam.length - 1), a = keysAround(f); draw(t, await bitmap(a.k0), a.w > 0 ? await bitmap(a.k1) : null, a); };
 
 if (capture) { window.ready = Promise.resolve(); }
 else {
@@ -136,7 +147,7 @@ else {
   })().catch(e => { msg.textContent = "Could not load: " + e.message; });
   const show = async t => { if (busy) return; busy = true; try { await window.renderAt(t); } finally { busy = false; } seek.value = t; label.textContent = t.toFixed(2) + " s"; };
   function frame(now) {
-    if (playing) { cur = ((now - t0) / 1000) % R.duration; show(cur);
+    if (playing) { cur = Math.max(0, (now - t0) / 1000) % R.duration; show(cur);
       const f = cur * R.fps, a = keysAround(f); for (let i = a.k0; i < Math.min(N, a.k0 + 6); i++) if (blobs[i] && !bmp.has(i)) bitmap(i); }
     requestAnimationFrame(frame);
   }

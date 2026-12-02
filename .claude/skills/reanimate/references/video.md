@@ -35,10 +35,12 @@ Measured on a 15.6 s, 720×1280, AI-generated cartoon where every pixel moves on
 
 | `--quality` | key frames | tracing detail | mean mismatch | vector data |
 |---|---|---|---|---|
-| `max` (default) | every frame | colour precision 8 | lowest, ≈ tracing error ~2 % | ~1.3 MB per frame gzipped (~235 MB for 187 frames) |
+| `max` (default) | every frame that changed (`--still 2.5`) | colour precision 8 | **1.64 %** measured (worst frame 3.3 %) | 207 MB for 168 keys (~1.2 MB per key gzipped) |
 | `high` | every 2nd | 8 | best case ≥ 2.9 % from motion alone | about half of max |
 | `balanced` | every 6th | 7 | ≈ 10 % | ~0.7 MB per key |
 | `light` | every 12th | 7 | 20.6 % measured | 13.7 MB for 18 keys |
+
+The same clip drawn by hand in canvas code (no tracing) measured 60.6 %.
 
 Motion between keys is the main loss once keys are sparse (best case with perfect keys, same clip: every 2nd
 frame 2.9 %, 3rd 4.8 %, 6th 8.5 %, 12th 13.3 %). Clips whose artwork holds still between moves (classic
@@ -52,8 +54,13 @@ in total for anything longer than a few seconds), so keep it out of git or use G
 
 - Keep one fps for frames, shots, build and render. Sources at 24/30 fps can be extracted at that rate for
   smoother playback; size scales with the number of key frames.
-- Preparing takes about 0.3 s per key in a software-rendered browser (faster on a desktop GPU); playback
-  after that is a blit per frame.
+- Preparing takes about 0.3 s per key in a software-rendered browser (81 s for 168 keys; faster on a
+  desktop GPU); playback after that is a blit per frame.
+- `--still` (default 2.5, mean absolute RGB difference 0-255) skips tracing frames that barely changed since
+  the last key. Tracing every frame independently adds visible shimmer on near-still shots (measured on the
+  clip's final shot: reference 1.56 change per frame, every-frame trace 3.30, with `--still 2.5` 1.87).
+  The compare report's "end of motion" can then differ by under a second on shots that settle slowly: its
+  cut-off sits at the noise level. Check the activity columns rather than trusting that one number.
 - A logo or watermark burned into the source is part of the pixels and gets traced like everything else;
   crop it with `frames.ts --crop` if the user does not want it.
 - Sound is not part of the page.
