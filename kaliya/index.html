@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kaliya Mardan</title>
+<style>
+  :root { --bg: #0b0910; --fg: #e9e4f0; --muted: #9a93a8; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 0 16px; box-sizing: border-box; }
+  canvas { height: min(88vh, calc((100vw - 32px) * 16 / 9)); aspect-ratio: 9 / 16; width: auto; max-width: calc(100vw - 32px); display: block; background: #000; cursor: pointer; }
+  .bar { display: flex; gap: 10px; align-items: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+  button { background: none; border: 1px solid #3a3446; color: var(--fg); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  input[type=range] { width: min(60vw, 320px); }
+  body.capture { display: block; padding: 0; } body.capture .bar { display: none; }
+  body.capture canvas { width: 720px; height: 1280px; max-width: none; }
+</style>
+</head>
+<body>
+<canvas id="c" width="720" height="1280" aria-label="Krishna dances on the hoods of the serpent Kaliya in the dark Yamuna river at dusk"></canvas>
+<div class="bar"><button id="play" disabled>Loading…</button><input id="seek" type="range" min="0" max="15" step="0.01" value="0"><span id="time">0.00 s</span></div>
+<script src="assets.js"></script>
+<script>
+"use strict";
+/* Kaliya Mardan — 15 s, 720×1280.
+   Krishna and the sky are traced from the Destroyer artwork (assets.js). Kaliya, the river, splashes and
+   light are drawn here following STYLE.md: coloured ~2 px sketchy outlines, soft airbrushed shading,
+   rim light, additive coloured glow, outline-free water light. */
+const W = 720, H = 1280, DURATION = 15;
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+
+/* ---------- helpers ---------- */
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+const smooth = k => k * k * (3 - 2 * k);
+const ramp = (t, a, b) => smooth(clamp((t - a) / (b - a)));
+const easeOut = k => 1 - (1 - k) ** 3;
+function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
+function lg(x0, y0, x1, y1, stops) { const g = ctx.createLinearGradient(x0, y0, x1, y1); stops.forEach((c, i) => g.addColorStop(Array.isArray(c) ? c[0] : i / (stops.length - 1), Array.isArray(c) ? c[1] : c)); return g; }
+function rg(x, y, r0, r1, stops) { const g = ctx.createRadialGradient(x, y, r0, x, y, r1); stops.forEach((c, i) => g.addColorStop(i / (stops.length - 1), c)); return g; }
+function ell(x, y, rx, ry, fill, rot = 0) { ctx.beginPath(); ctx.ellipse(x, y, Math.abs(rx), Math.abs(ry), rot, 0, 7); ctx.fillStyle = fill; ctx.fill(); }
+// STYLE.md: coloured outline with a light, fixed (seeded) sketch offset — never re-randomised per frame
+function sketchStroke(col, w, seed) {
+  const r = rng(seed);
+  ctx.strokeStyle = col; ctx.lineWidth = w; ctx.lineJoin = "round"; ctx.lineCap = "round"; ctx.stroke();
+  ctx.save(); ctx.translate((r() - 0.5) * 1.2, (r() - 0.5) * 1.2); ctx.globalAlpha *= 0.45; ctx.lineWidth = w * 0.6; ctx.stroke(); ctx.restore();
+}
+const OUT = "#1a1a4d"; // serpent / water-solid outline (STYLE.md)
+
+/* ---------- assets ---------- */
+const A = window.ASSETS;
+let sky = null; const kf = [];
+async function svgImg(b64) {
+  const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  const txt = await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+  const img = new Image(); img.src = URL.createObjectURL(new Blob([txt], { type: "image/svg+xml" })); await img.decode();
+  return img;
+}
+async function toBitmap(img, w, h, scale) {
+  const c = new OffscreenCanvas(Math.ceil(w * scale), Math.ceil(h * scale)); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  return createImageBitmap(c);
+}
+const ready = (async () => {
+  sky = await toBitmap(await svgImg(A.sky.svg), A.sky.w, A.sky.h, 1.5);
+  for (const k of A.krishna) kf.push({ ...k, bmp: await toBitmap(await svgImg(k.svg), k.w, k.h, 1.6) });
+})();
+window.ready = ready;
+
+/* =================================================================
+   TIMELINE
+   ================================================================= */
+const HORIZON = 600, WATER = 1040;           // world y of the far bank and of the near water line
+const T_BUBBLE = 1.0, T_RISE = 2.4, T_RISE_END = 4.0, T_DESC = 4.0, T_LAND = 5.4, T_FINALE = 12.6;
+// five hoods, centre tallest (index 2)
+const HOODS = [0, 1, 2, 3, 4].map(i => { const d = i - 2, a = Math.abs(d);
+  return { i, x: 360 + d * 168, top: 470 + a * 70 + a * a * 20, w: 220 - a * 30, baseX: 360 + d * 80, phase: i * 1.3, seed: 40 + i }; });
+// hops: landing times and which hood
+const HOPS = [[5.4, 2], [6.4, 1], [7.3, 2], [8.2, 3], [9.1, 2], [10.0, 1], [10.9, 3], [11.8, 2], [12.6, 2]];
+function hopState(t) { // Krishna position on the hoods
+  if (t < T_LAND) return null;
+  let k = 0; while (k + 1 < HOPS.length && t >= HOPS[k + 1][0]) k++;
+  const [t0, h0] = HOPS[k], next = HOPS[k + 1];
+  if (!next || next[1] === h0 && next[0] - t0 < 0.01) return { from: h0, to: h0, u: 0, air: 0, since: t - t0, hood: h0 };
+  const stand = 0.5, span = next[0] - t0, u = clamp((t - t0 - stand) / (span - stand));
+  return { from: h0, to: next[1], u, air: u > 0 && u < 1 ? Math.sin(Math.PI * u) : 0, since: t - t0, hood: u < 0.5 ? h0 : next[1], jumpH: next[1] === h0 ? 45 : 70 };
+}
+function lastLanding(t) { let L = null; for (const h of HOPS) if (t >= h[0]) L = h; return L; }
+// spring dip of a hood when stamped (and a smaller sympathetic recoil on the others)
+function hoodDip(i, t) {
+  let d = 0;
+  for (const [lt, h] of HOPS) { const tau = t - lt; if (tau < 0 || tau > 1.6) continue;
+    const amp = h === i ? 34 : -10 * (1 - Math.abs(h - i) * 0.25);
+    d += amp * Math.exp(-4.5 * tau) * Math.cos(11 * tau); }
+  return d;
+}
+function camera(t) {
+  let s = 1, fx = 360, fy = lerp(470, 640, ramp(t, 0, 2.6));
+  if (t > T_LAND) { const k = ramp(t, T_LAND, T_FINALE); s = lerp(1, 1.16, k); fy = lerp(640, 610, k);
+    const kx = krishnaPos(t); if (kx) fx = lerp(360, lerp(360, kx.x, 0.35), k); }
+  if (t > T_FINALE) { const k = ramp(t, T_FINALE, 15); s = lerp(1.16, 1.04, k); fy = lerp(610, 600, k); fx = lerp(fx, 360, k); }
+  // a breath of handheld drift
+  fx += Math.sin(t * 0.7) * 4; fy += Math.sin(t * 0.53 + 1) * 3;
+  return { s, fx, fy };
+}
+
+/* ---------- hood geometry (world) ---------- */
+function hoodTop(h, t) {
+  const rise = easeOut(clamp((t - T_RISE - h.phase * 0.12) / 1.2));
+  const sway = Math.sin(t * 1.6 + h.phase) * 10 * (1 - ramp(t, T_FINALE, 13.6) * 0.7);
+  const bow = ramp(t, T_FINALE + 0.3, 14.2) * (34 + Math.abs(h.i - 2) * 16);
+  const lean = Math.sin(t * 1.6 + h.phase + 0.6) * 0.07 + (h.i - 2) * 0.13 + ramp(t, T_FINALE + 0.3, 14.2) * (2 - h.i) * 0.12;
+  return { x: h.x + sway, y: h.top + (1 - rise) * 560 + hoodDip(h.i, t) + bow, lean, rise };
+}
+function krishnaPos(t) {
+  const st = hopState(t); if (!st) return null;
+  const a = HOODS[st.from], b = HOODS[st.to], pa = hoodTop(a, t), pb = hoodTop(b, t);
+  const u = smooth(st.u);
+  return { x: lerp(pa.x, pb.x, u), y: lerp(pa.y, pb.y, u) + 2 - st.air * (st.jumpH || 0), st };
+}
+
+/* =================================================================
+   DRAWING
+   ================================================================= */
+function drawSky(t, cam) {
+  // traced sky (Destroyer 10.5 s) with slower parallax than the river
+  ctx.fillStyle = "#2a1650"; ctx.fillRect(-200, -800, W + 400, HORIZON + 800);
+  if (sky) { ctx.save(); const p = 0.35; ctx.translate((cam.fx - 360) * p, (cam.fy - 640) * p - 20); ctx.drawImage(sky, -20, -40, 760, 660); ctx.restore(); }
+  // first stars + sparkles (STYLE.md: tiny 4-point stars, twinkling)
+  const r = rng(5);
+  for (let i = 0; i < 70; i++) { const x = r() * W, y = r() * 520 - 60, s = 0.6 + r() * 1.6, tw = 0.5 + 0.5 * Math.sin(t * (1.5 + r() * 2) + i);
+    ctx.globalAlpha = 0.5 * tw; ell(x, y, s, s, "#fff");
+    if (s > 1.8) { ctx.fillRect(x - s * 2.5, y - 0.4, s * 5, 0.8); ctx.fillRect(x - 0.4, y - s * 2.5, 0.8, s * 5); } }
+  ctx.globalAlpha = 1;
+}
+function drawFarBank(t) {
+  // distant Vrindavan bank: flat soft silhouettes, no outline (distance)
+  const r = rng(9);
+  ctx.fillStyle = lg(0, HORIZON - 90, 0, HORIZON + 10, ["#4a2a62", "#2c1846"]);
+  ctx.beginPath(); ctx.moveTo(-200, HORIZON + 10);
+  for (let x = -200; x <= W + 200; x += 26) { const hgt = 22 + r() * 46 + (Math.sin(x * 0.013) + 1) * 18; ctx.quadraticCurveTo(x + 13, HORIZON - hgt - 14, x + 26, HORIZON - hgt * 0.6); }
+  ctx.lineTo(W + 200, HORIZON + 10); ctx.closePath(); ctx.fill();
+  ctx.globalAlpha = 0.35; ctx.fillStyle = "#b47082"; ctx.fillRect(-200, HORIZON - 4, W + 400, 3); ctx.globalAlpha = 1;
+}
+function drawWater(t, y0, y1, near) {
+  // dark poisoned Yamuna; sky reflected near the horizon; cyan ripple light without outlines
+  if (near) { ctx.fillStyle = lg(0, y0, 0, y0 + 150, ["rgba(28,20,64,0)", "rgba(28,20,64,0.75)", "rgba(28,20,64,1)"]); ctx.fillRect(-300, y0, W + 600, 150);
+    ctx.fillStyle = lg(0, y0 + 150, 0, y1, ["#1c1440", "#0e0a24"]); ctx.fillRect(-300, y0 + 150, W + 600, y1 - y0 - 150); }
+  else { ctx.fillStyle = lg(0, y0, 0, y1, ["#3a2560", "#2a1d55", "#1c1440"]); ctx.fillRect(-300, y0, W + 600, y1 - y0); }
+  if (!near) { ctx.globalCompositeOperation = "screen"; ctx.fillStyle = lg(0, y0, 0, y0 + 110, ["rgba(180,112,130,0.45)", "rgba(149,91,124,0)"]); ctx.fillRect(-300, y0, W + 600, 110); ctx.globalCompositeOperation = "source-over"; }
+  const r = rng(near ? 31 : 17), n = near ? 46 : 80;
+  for (let i = 0; i < n; i++) {
+    const z = r(), y = lerp(y0 + 6, y1, z ** 1.4), len = (14 + r() * 40) * (0.4 + z * 1.6) * (near ? 1.6 : 1);
+    const x = ((r() * (W + 300) + t * (8 + r() * 14) * (r() < 0.5 ? 1 : -1)) % (W + 300) + W + 300) % (W + 300) - 150;
+    const a = (0.12 + 0.3 * z) * (0.6 + 0.4 * Math.sin(t * 2 + i));
+    ctx.strokeStyle = i % 5 === 0 ? `rgba(152,238,235,${a})` : `rgba(48,186,244,${a * 0.8})`; ctx.lineWidth = 1 + z * (near ? 3 : 1.6); ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(x - len / 2, y); ctx.quadraticCurveTo(x, y - 2 - z * 3, x + len / 2, y); ctx.stroke();
+  }
+}
+function waterRing(x, y, tau, col, maxR, life) {
+  if (tau < 0 || tau > life) return; const k = tau / life, rr = 12 + easeOut(k) * maxR;
+  ctx.globalAlpha = (1 - k) * 0.9; ctx.strokeStyle = col; ctx.lineWidth = 3 * (1 - k) + 1;
+  ctx.beginPath(); ctx.ellipse(x, y, rr, rr * 0.22, 0, 0, 7); ctx.stroke(); ctx.globalAlpha = 1;
+}
+function splash(x, y, tau, n, power, seed) {
+  // STYLE.md: splashes are solid — white-cyan blobs WITH the navy outline, a pale highlight, sparkles
+  if (tau < 0 || tau > 1.3) return; const r = rng(seed);
+  for (let i = 0; i < n; i++) {
+    const vx = (r() - 0.5) * 340 * power, vy = -(180 + r() * 420) * power, sz = (3 + r() * 9) * (0.6 + power * 0.5), life = 0.8 + r() * 0.5;
+    if (tau > life) continue; const px = x + vx * tau, py = y + vy * tau + 900 * tau * tau, k = tau / life, s = sz * (1 - k * 0.6);
+    if (py > y + 20) continue;
+    ctx.beginPath(); ctx.ellipse(px, py, s, s * 1.25, Math.atan2(vy + 900 * tau, vx), 0, 7);
+    ctx.fillStyle = "#dff8ff"; ctx.fill(); ctx.strokeStyle = OUT; ctx.lineWidth = 1.4; ctx.stroke();
+    ell(px - s * 0.3, py - s * 0.35, s * 0.3, s * 0.22, "#ffffff");
+  }
+  // crown of water at the base
+  const k = clamp(tau / 0.9), hgt = Math.sin(Math.PI * k) * 70 * power;
+  if (hgt > 1) { ctx.beginPath(); ctx.moveTo(x - 70 * power, y);
+    for (let j = 0; j <= 8; j++) { const xx = x - 70 * power + j * 17.5 * power, hh = hgt * (0.6 + 0.4 * Math.sin(j * 1.7 + seed)) * Math.sin(Math.PI * j / 8);
+      ctx.lineTo(xx, y - hh); }
+    ctx.lineTo(x + 70 * power, y); ctx.closePath();
+    ctx.fillStyle = lg(0, y - hgt, 0, y, ["#e8fbff", "#6fd3f0"]); ctx.fill(); sketchStroke(OUT, 1.8, seed); }
+}
+function sparkleBurst(x, y, tau, n, col, seed, spread = 120) {
+  if (tau < 0 || tau > 1.2) return; const r = rng(seed); ctx.globalCompositeOperation = "lighter";
+  for (let i = 0; i < n; i++) { const a = r() * 6.283, sp = (40 + r() * spread) * easeOut(clamp(tau / 1.2)), px = x + Math.cos(a) * sp, py = y + Math.sin(a) * sp * 0.6 - tau * 40, s = (1 + r() * 2.2) * (1 - tau / 1.2);
+    ctx.fillStyle = col; ctx.globalAlpha = 1 - tau / 1.2; ctx.fillRect(px - s * 2.5, py - 0.5, s * 5, 1); ctx.fillRect(px - 0.5, py - s * 2.5, 1, s * 5); ell(px, py, s * 0.8, s * 0.8, "#fff"); }
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+}
+
+/* ---------- Kaliya ---------- */
+function bodyStroke(pts, wid, seed) {
+  // a thick serpent body along a bezier: outline, airbrushed side shading, pale belly, rim light
+  const path = () => { ctx.beginPath(); ctx.moveTo(pts[0], pts[1]); ctx.bezierCurveTo(pts[2], pts[3], pts[4], pts[5], pts[6], pts[7]); };
+  ctx.lineCap = "round";
+  path(); ctx.strokeStyle = OUT; ctx.lineWidth = wid + 4.5; ctx.stroke();
+  path(); ctx.strokeStyle = "#352252"; ctx.lineWidth = wid; ctx.stroke();
+  path(); ctx.strokeStyle = "#5a3c9e"; ctx.lineWidth = wid * 0.78; ctx.stroke();
+  path(); ctx.strokeStyle = "#8344af"; ctx.lineWidth = wid * 0.5; ctx.stroke();
+  ctx.save(); ctx.translate(-wid * 0.08, -wid * 0.12); path(); ctx.strokeStyle = "rgba(202,125,234,0.55)"; ctx.lineWidth = wid * 0.18; ctx.stroke(); ctx.restore();
+  ctx.save(); ctx.translate(wid * 0.34, wid * 0.06); ctx.globalCompositeOperation = "screen"; path(); ctx.strokeStyle = "rgba(233,43,111,0.45)"; ctx.lineWidth = wid * 0.12; ctx.stroke(); ctx.restore();
+  // scale rows
+  const r = rng(seed); ctx.strokeStyle = "rgba(26,26,77,0.35)"; ctx.lineWidth = 1;
+  for (let k = 0.08; k < 0.95; k += 0.07) { const u = k, iu = 1 - u;
+    const x = iu ** 3 * pts[0] + 3 * iu * iu * u * pts[2] + 3 * iu * u * u * pts[4] + u ** 3 * pts[6], y = iu ** 3 * pts[1] + 3 * iu * iu * u * pts[3] + 3 * iu * u * u * pts[5] + u ** 3 * pts[7];
+    ctx.beginPath(); ctx.arc(x, y + wid * 0.1, wid * 0.32, 3.6 + r() * 0.1, 5.8); ctx.stroke(); }
+}
+function drawCoils(t) {
+  // humps of Kaliya's body breaking the surface behind the hoods
+  const up = ramp(t, T_RISE + 0.3, T_RISE_END + 0.4), sink = ramp(t, T_FINALE + 0.4, 14.4) * 30;
+  if (up <= 0) return;
+  const off = (1 - up) * 120 + sink, wob = k => Math.sin(t * 1.2 + k) * 6;
+  ctx.save(); ctx.beginPath(); ctx.rect(-300, 0, W + 600, WATER - 150 + 2); ctx.clip();
+  bodyStroke([10, WATER - 140 + off, 40, WATER - 230 + off + wob(0), 140, WATER - 235 + off + wob(1), 175, WATER - 140 + off], 50, 71);
+  bodyStroke([545, WATER - 140 + off, 580, WATER - 245 + off + wob(2), 690, WATER - 245 + off + wob(3), 725, WATER - 140 + off], 54, 72);
+  ctx.restore();
+}
+function drawHood(h, t, front) {
+  const p = hoodTop(h, t); if (p.rise <= 0) return;
+  const w = h.w, Hh = w * 1.15, x = p.x, y = p.y;
+  // neck from the water up to the bottom of the hood
+  const nx = h.baseX, ny = WATER + 30, wid = w * 0.24;
+  ctx.save(); ctx.beginPath(); ctx.rect(-300, -900, W + 600, WATER + 900 + 40); ctx.clip();
+  const sw = Math.sin(t * 1.3 + h.phase) * 38;
+  bodyStroke([nx, ny, nx + (x - nx) * 0.1 + sw + (h.i - 2) * 20, ny - 170, x - Math.sin(p.lean) * 180 - sw * 0.8, y + Hh * 1.5, x - Math.sin(p.lean) * Hh * 0.9, y + Hh * 0.9], wid, h.seed);
+  ctx.restore();
+  ctx.save(); ctx.translate(x, y); ctx.rotate(p.lean);
+  // cobra silhouette: head on top, hood flaring below it, narrowing into the neck
+  const hw = w * 0.17, hh = Hh * 0.2;
+  const hood = () => { ctx.beginPath(); ctx.moveTo(0, hh * 0.55);
+    ctx.bezierCurveTo(w * .4, hh * 0.4, w * .56, Hh * .2, w * .5, Hh * .4); ctx.bezierCurveTo(w * .44, Hh * .62, w * .18, Hh * .78, w * .12, Hh);
+    ctx.lineTo(-w * .12, Hh); ctx.bezierCurveTo(-w * .18, Hh * .78, -w * .44, Hh * .62, -w * .5, Hh * .4);
+    ctx.bezierCurveTo(-w * .56, Hh * .2, -w * .4, hh * 0.4, 0, hh * 0.55); ctx.closePath(); };
+  // hood body: lit blue upper-left -> purple -> deep shadow (cosmic hood palette)
+  hood(); ctx.fillStyle = lg(-w * 0.5, Hh * 0.2, w * 0.5, Hh * 0.9, ["#4a5cc8", "#3b4cb5", "#8344af", "#5a3c9e", "#352252"]); ctx.fill();
+  ctx.save(); hood(); ctx.clip();
+  // airbrushed shading: darker toward the edges and the bottom
+  ctx.fillStyle = rg(-w * 0.08, Hh * 0.42, w * 0.1, w * 0.62, ["rgba(202,125,234,0.35)", "rgba(131,68,175,0)", "rgba(26,26,77,0.5)"]); ctx.fillRect(-w, 0, w * 2, Hh);
+  // scale texture: rows of small arcs
+  const r = rng(h.seed * 3); ctx.strokeStyle = "rgba(26,26,77,0.28)"; ctx.lineWidth = 1;
+  for (let yy = hh; yy < Hh; yy += 9) for (let xx = -w * 0.55 + ((yy / 9) % 2) * 6; xx < w * 0.55; xx += 12) { ctx.beginPath(); ctx.arc(xx, yy, 5, 0.3, 2.84); ctx.stroke(); }
+  // pale belly plate with curved bands
+  ctx.beginPath(); ctx.moveTo(0, Hh * 0.2); ctx.bezierCurveTo(w * .26, Hh * .2, w * .26, Hh * .5, w * .09, Hh * 1.02); ctx.lineTo(-w * .09, Hh * 1.02); ctx.bezierCurveTo(-w * .26, Hh * .5, -w * .26, Hh * .2, 0, Hh * 0.2);
+  ctx.fillStyle = lg(0, Hh * 0.2, 0, Hh, ["rgba(222,176,246,0.95)", "rgba(170,120,220,0.9)", "rgba(120,80,190,0.9)"]); ctx.fill();
+  ctx.fillStyle = lg(-w * 0.26, 0, w * 0.26, 0, ["rgba(53,34,82,0.35)", "rgba(53,34,82,0)", "rgba(53,34,82,0.25)"]); ctx.fill();
+  ctx.strokeStyle = "rgba(26,26,77,0.5)"; ctx.lineWidth = 1.3;
+  for (let k = 0; k < 9; k++) { const yy = Hh * (0.27 + k * 0.08), bw = w * (0.22 - k * 0.009); ctx.beginPath(); ctx.moveTo(-bw, yy); ctx.quadraticCurveTo(0, yy + 8, bw, yy); ctx.stroke(); }
+  // rim light from the aura (right) and a pale streak (left)
+  ctx.globalCompositeOperation = "screen"; ctx.strokeStyle = "rgba(233,43,111,0.85)"; ctx.lineWidth = 7;
+  ctx.beginPath(); ctx.moveTo(w * 0.2, hh * 0.5); ctx.bezierCurveTo(w * .45, hh * .45, w * .56, Hh * .22, w * .49, Hh * .44); ctx.stroke();
+  ctx.strokeStyle = "rgba(150,18,55,0.6)"; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(w * .48, Hh * .46); ctx.bezierCurveTo(w * .42, Hh * .64, w * .18, Hh * .8, w * .13, Hh); ctx.stroke();
+  ctx.strokeStyle = "rgba(220,235,255,0.45)"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-w * 0.3, Hh * 0.2); ctx.quadraticCurveTo(-w * 0.45, Hh * 0.36, -w * 0.42, Hh * 0.56); ctx.stroke();
+  ctx.restore();
+  hood(); sketchStroke(OUT, 2.4, h.seed);
+  // head: rounded, a little longer than wide, darker than the hood
+  const head = () => { ctx.beginPath(); ctx.moveTo(0, -hh * 0.15); ctx.bezierCurveTo(hw * 1.1, -hh * 0.15, hw * 1.2, hh * 0.7, hw * 0.75, hh * 1.0);
+    ctx.quadraticCurveTo(0, hh * 1.2, -hw * 0.75, hh * 1.0); ctx.bezierCurveTo(-hw * 1.2, hh * 0.7, -hw * 1.1, -hh * 0.15, 0, -hh * 0.15); ctx.closePath(); };
+  head(); ctx.fillStyle = lg(-hw, 0, hw, hh, ["#5a6ad6", "#6a48b0", "#3a2470"]); ctx.fill();
+  ell(-hw * 0.35, hh * 0.2, hw * 0.35, hh * 0.18, "rgba(202,170,255,0.45)");
+  ctx.globalCompositeOperation = "screen"; ctx.strokeStyle = "rgba(233,43,111,0.7)"; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(hw * 0.5, -hh * 0.1); ctx.quadraticCurveTo(hw * 1.15, hh * 0.3, hw * 0.8, hh * 0.95); ctx.stroke(); ctx.globalCompositeOperation = "source-over";
+  head(); sketchStroke(OUT, 2.2, h.seed + 1);
+  // brow ridges + nostrils
+  ctx.strokeStyle = OUT; ctx.lineWidth = 1.6; for (const sx of [-1, 1]) { ctx.beginPath(); ctx.moveTo(sx * hw * 0.15, hh * 0.32); ctx.quadraticCurveTo(sx * hw * 0.55, hh * 0.22, sx * hw * 0.85, hh * 0.42); ctx.stroke(); ell(sx * hw * 0.18, hh * 0.9, 1.6, 1.2, OUT); }
+  const glow = clamp(0.75 + 0.25 * Math.sin(t * 5 + h.phase) + ramp(t, T_RISE + 0.6, T_RISE + 1.2) * 0.3 - ramp(t, T_FINALE + 0.4, 14.4) * 0.6, 0, 1.3);
+  ctx.globalCompositeOperation = "lighter";
+  for (const sx of [-1, 1]) { ctx.save(); ctx.translate(sx * hw * 0.5, hh * 0.45); ctx.rotate(sx * -0.4);
+    ctx.fillStyle = rg(0, 0, 0, 22, [`rgba(190,240,255,${0.6 * glow})`, "rgba(120,200,255,0)"]); ctx.fillRect(-24, -24, 48, 48);
+    ctx.globalAlpha = clamp(glow); ell(0, 0, hw * 0.28, hh * 0.07, "#ffffff"); ctx.globalAlpha = 1; ctx.restore(); }
+  ctx.globalCompositeOperation = "source-over";
+  // forked tongue flick
+  const hiss = Math.max(0, Math.sin(t * 3.1 + h.phase * 2)) ** 6;
+  if (hiss > 0.05 && p.rise > 0.9) { const L = 30 * hiss; ctx.strokeStyle = "#e92b6f"; ctx.lineWidth = 2.4; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(0, hh * 1.1); ctx.lineTo(0, hh * 1.1 + L); ctx.lineTo(-6, hh * 1.1 + L + 8); ctx.moveTo(0, hh * 1.1 + L); ctx.lineTo(6, hh * 1.1 + L + 8); ctx.stroke(); }
+  ctx.restore();
+}
+
+/* ---------- Krishna (traced artwork) ---------- */
+const K_SCALE = 0.6;
+function drawKrishna(t, pos, alpha) {
+  if (!kf.length || alpha <= 0) return;
+  // the original 11 frames of scarf/arm/dhoti motion, ping-ponged at 12 fps
+  const n = kf.length, c = Math.floor(t * 12) % (2 * n - 2), f = kf[c < n ? c : 2 * n - 2 - c];
+  const ax = A.anchor.x, ay = A.anchor.y;
+  const st = pos.st, lean = st ? (st.air ? (HOODS[st.to].x - HOODS[st.from].x) / 168 * 0.08 : 0) : 0;
+  const squash = st && !st.air ? 1 - 0.05 * Math.exp(-8 * st.since) * Math.sin(Math.min(Math.PI, st.since * 14)) : 1;
+  ctx.save(); ctx.translate(pos.x, pos.y); ctx.rotate(lean + Math.sin(t * 2.2) * 0.02); ctx.scale(K_SCALE, K_SCALE * squash); ctx.globalAlpha = alpha;
+  // divine light behind him: gold glow + halo ring (STYLE.md: divine light = golden rings, bright core)
+  const hx = 235 - ax, hy = 160 - ay, halo = 1 + ramp(t, T_FINALE, 14) * 1.4;
+  ctx.globalCompositeOperation = "lighter";
+  ctx.fillStyle = rg(hx, hy + 200, 20, 420 * halo, ["rgba(238,189,80,0.35)", "rgba(238,140,40,0.12)", "rgba(238,140,40,0)"]); ctx.fillRect(-700, -900, 1400, 1400);
+  ctx.globalCompositeOperation = "source-over";
+  ctx.beginPath(); ctx.arc(hx, hy, 50 * Math.min(halo, 1.25), 0, 7); ctx.strokeStyle = "#794c00"; ctx.lineWidth = 7; ctx.stroke();
+  ctx.strokeStyle = lg(hx, hy - 50, hx, hy + 50, ["#fff3a0", "#f2b607", "#bc8a0d"]); ctx.lineWidth = 4.5; ctx.stroke();
+  ctx.drawImage(f.bmp, f.x - ax, f.y - ay, f.w, f.h);
+  ctx.restore();
+}
+function drawRays(t, x, y) {
+  const k = ramp(t, T_FINALE, 14.2); if (k <= 0) return;
+  ctx.save(); ctx.translate(x, y); ctx.rotate(t * 0.08); ctx.globalCompositeOperation = "lighter";
+  for (let i = 0; i < 14; i++) { const a = i * Math.PI / 7; ctx.rotate(Math.PI / 7);
+    ctx.fillStyle = lg(0, 0, 0, -900, [`rgba(252,236,11,${0.18 * k})`, "rgba(242,182,7,0)"]);
+    ctx.beginPath(); ctx.moveTo(-8, 0); ctx.lineTo(-60, -900); ctx.lineTo(60, -900); ctx.lineTo(8, 0); ctx.fill(); }
+  ctx.restore();
+}
+
+/* =================================================================
+   FRAME
+   ================================================================= */
+function drawFrame(t) {
+  t = clamp(t, 0, DURATION);
+  const cam = camera(t);
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
+  ctx.setTransform(cam.s, 0, 0, cam.s, 360 - cam.fx * cam.s, 640 - cam.fy * cam.s);
+
+  drawSky(t, cam);
+  drawFarBank(t);
+  drawWater(t, HORIZON, WATER + 300, false);
+
+  // poison glow under the surface before Kaliya rises, then his aura
+  const pre = ramp(t, T_BUBBLE, T_RISE) * (1 - ramp(t, T_RISE + 0.4, T_RISE_END));
+  const aura = ramp(t, T_RISE, T_RISE_END) * (1 - ramp(t, T_FINALE + 0.5, 14.5) * 0.7);
+  ctx.globalCompositeOperation = "screen";
+  if (pre > 0) { ctx.fillStyle = rg(360, WATER - 150, 10, 300, [`rgba(160,60,210,${0.7 * pre})`, "rgba(100,20,140,0)"]); ctx.fillRect(-200, HORIZON, W + 400, 800); }
+  if (aura > 0) { ctx.fillStyle = rg(360, 860, 40, 520, [`rgba(233,43,111,${0.35 * aura})`, `rgba(131,68,175,${0.3 * aura})`, "rgba(53,34,82,0)"]); ctx.fillRect(-300, 200, W + 600, 1000); }
+  ctx.globalCompositeOperation = "source-over";
+  // bubbles
+  if (t > T_BUBBLE && t < T_RISE + 0.5) { const r = rng(12);
+    for (let i = 0; i < 26; i++) { const st = T_BUBBLE + r() * 1.6, tau = t - st; if (tau < 0 || tau > 0.7) continue;
+      const bx = 360 + (r() - 0.5) * 300, by = WATER - 150 + r() * 60 - tau * 30, s = (3 + r() * 6) * (1 - tau / 0.7 * 0.3);
+      ctx.beginPath(); ctx.arc(bx, by, s, 0, 7); ctx.fillStyle = "rgba(152,238,235,0.25)"; ctx.fill(); ctx.strokeStyle = "rgba(152,238,235,0.8)"; ctx.lineWidth = 1.2; ctx.stroke(); } }
+
+  // the golden rays of the finale sit behind the serpent
+  const kp = krishnaPos(t);
+  if (kp) drawRays(t, kp.x, kp.y - 260);
+
+  drawCoils(t);
+  // hoods back to front: outer first, centre last
+  for (const i of [0, 4, 1, 3, 2]) drawHood(HOODS[i], t, i === 2);
+
+  // Krishna: descends in light, then dances
+  if (t >= T_DESC && t < T_LAND) {
+    const c = HOODS[2], p = hoodTop(c, t), k = easeOut(ramp(t, T_DESC, T_LAND));
+    const pos = { x: lerp(c.x + 30, p.x, k), y: lerp(-520, p.y + 6, k), st: null };
+    // light trail
+    ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.translate(pos.x, pos.y - 380); ctx.scale(1, 5);
+    ctx.fillStyle = rg(0, 0, 0, 90, [`rgba(252,236,11,${0.32 * (1 - k * 0.5)})`, `rgba(242,182,7,${0.12 * (1 - k * 0.5)})`, "rgba(242,182,7,0)"]); ctx.fillRect(-90, -90, 180, 180); ctx.restore();
+    drawKrishna(t, pos, ramp(t, T_DESC, T_DESC + 0.4));
+  } else if (kp) drawKrishna(t, kp, 1);
+
+  // stamp effects at each landing: golden ring on the hood, sparkles
+  for (const [lt, hi] of HOPS) { const tau = t - lt; if (tau < 0 || tau > 1.4) continue;
+    const p = hoodTop(HOODS[hi], t); ctx.globalCompositeOperation = "lighter";
+    const k = tau / 1.1, rr = 10 + easeOut(clamp(k)) * 110;
+    if (k < 1) { ctx.globalAlpha = 1 - k; ctx.strokeStyle = "#eebd50"; ctx.lineWidth = 5 * (1 - k) + 1; ctx.beginPath(); ctx.ellipse(p.x, p.y + 8, rr, rr * 0.28, 0, 0, 7); ctx.stroke();
+      ctx.fillStyle = rg(p.x, p.y + 8, 0, 60, [`rgba(255,250,210,${0.9 * (1 - k)})`, "rgba(242,182,7,0)"]); ctx.fillRect(p.x - 60, p.y - 52, 120, 120); ctx.globalAlpha = 1; }
+    ctx.globalCompositeOperation = "source-over";
+    sparkleBurst(p.x, p.y, tau, 16, "#fcec0b", 100 + Math.round(lt * 10));
+  }
+
+  // near water in front of the necks, with splashes and rings
+  drawWater(t, WATER - 150, H + 400, true);
+  ctx.globalCompositeOperation = "screen";
+  if (aura > 0) { ctx.fillStyle = lg(0, WATER - 170, 0, WATER + 200, ["rgba(131,68,175,0)", `rgba(131,68,175,${0.3 * aura})`, "rgba(131,68,175,0)"]); ctx.fillRect(-300, WATER - 170, W + 600, 370); }
+  const gold = ramp(t, T_FINALE, 14.5);
+  if (gold > 0) { ctx.fillStyle = rg(360, WATER - 100, 20, 520, [`rgba(238,189,80,${0.45 * gold})`, "rgba(238,189,80,0)"]); ctx.fillRect(-400, WATER - 700, W + 800, 1400); }
+  ctx.globalCompositeOperation = "source-over";
+  for (const h of HOODS) { const tau = t - (T_RISE + h.phase * 0.12);
+    waterRing(h.baseX, WATER - 120, tau, "#98eeeb", 160, 1.4); waterRing(h.baseX, WATER - 120, tau - 0.25, "#30baf4", 120, 1.2);
+    splash(h.baseX, WATER - 120, tau, 16, h.i === 2 ? 1.25 : 0.9, h.seed * 7); }
+  for (const [lt, hi] of HOPS) { const tau = t - lt, h = HOODS[hi];
+    waterRing(h.baseX, WATER - 120, tau, "#98eeeb", 130, 1.1); splash(h.baseX, WATER - 120, tau, 9, 0.6, Math.round(lt * 13)); }
+  // gentle ripples around each neck
+  for (const h of HOODS) { if (t < T_RISE_END) continue; for (let k = 0; k < 2; k++) waterRing(h.baseX, WATER - 120, ((t + k * 0.9 + h.phase) % 1.8), "rgba(152,238,235,0.5)", 70, 1.8); }
+  // golden motes rising in the finale
+  if (gold > 0) { const r = rng(77); ctx.globalCompositeOperation = "lighter";
+    for (let i = 0; i < 60; i++) { const x = r() * W, sp = 30 + r() * 60, y = WATER + 100 - ((t - T_FINALE) * sp + r() * 900) % 900, s = 1 + r() * 2;
+      ctx.globalAlpha = gold * (0.4 + 0.6 * Math.sin(t * 3 + i) ** 2); ell(x, y, s, s, "#fcec0b"); }
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over"; }
+
+  // fade in / out
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const fade = Math.max(1 - ramp(t, 0, 0.8), ramp(t, 14.4, 15));
+  if (fade > 0) { ctx.fillStyle = `rgba(0,0,0,${fade})`; ctx.fillRect(0, 0, W, H); }
+}
+window.renderAt = async t => { await ready; drawFrame(t); };
+
+/* ---------- playback ---------- */
+const params = new URLSearchParams(location.search);
+if (params.has("capture")) document.body.classList.add("capture");
+else ready.then(() => {
+  const playBtn = document.getElementById("play"), seek = document.getElementById("seek"), label = document.getElementById("time");
+  let playing = !matchMedia("(prefers-reduced-motion: reduce)").matches, t0 = performance.now(), cur = 0;
+  playBtn.disabled = false; playBtn.textContent = playing ? "Pause" : "Play";
+  const show = t => { drawFrame(t); seek.value = t; label.textContent = t.toFixed(2) + " s"; };
+  function frame(now) { if (playing) { cur = Math.max(0, (now - t0) / 1000) % DURATION; show(cur); } requestAnimationFrame(frame); }
+  playBtn.onclick = () => { playing = !playing; playBtn.textContent = playing ? "Pause" : "Play"; t0 = performance.now() - cur * 1000; };
+  seek.oninput = () => { cur = +seek.value; t0 = performance.now() - cur * 1000; show(cur); };
+  cv.onclick = () => { cur = 0; t0 = performance.now(); };
+  show(0); requestAnimationFrame(frame);
+});
+</script>
+</body>
+</html>
