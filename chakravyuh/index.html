@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Abhimanyu Enters the Chakravyuh</title>
+<style>
+  :root { --bg: #0b0910; --fg: #e9e4f0; --muted: #9a93a8; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 0 16px; box-sizing: border-box; }
+  canvas { height: min(88vh, calc((100vw - 32px) * 16 / 9)); aspect-ratio: 9 / 16; width: auto; max-width: calc(100vw - 32px); display: block; background: #000; cursor: pointer; }
+  .bar { display: flex; gap: 10px; align-items: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+  button { background: none; border: 1px solid #3a3446; color: var(--fg); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  input[type=range] { width: min(60vw, 320px); }
+  body.capture { display: block; padding: 0; } body.capture .bar { display: none; }
+  body.capture canvas { width: 720px; height: 1280px; max-width: none; }
+</style>
+</head>
+<body>
+<canvas id="c" width="720" height="1280" aria-label="Young Abhimanyu charges his golden chariot into the spiral battle formation, the Chakravyuh, which closes behind him"></canvas>
+<div class="bar"><button id="play" disabled>Loading…</button><input id="seek" type="range" min="0" max="15" step="0.01" value="0"><span id="time">0.00 s</span></div>
+<script src="assets.js"></script>
+<script>
+"use strict";
+/* Abhimanyu enters the Chakravyuh — 15 s, 720×1280, four shots.
+   Traced from the Destroyer artwork (assets.js): sunset sky, desert floor, the golden chariot with its horses,
+   and its wheel hub (spun here). Drawn in code following ../kaliya/STYLE.md: Abhimanyu, the army, dust, arrows. */
+const W = 720, H = 1280, DURATION = 15;
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+
+/* ---------- helpers ---------- */
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+const smooth = k => k * k * (3 - 2 * k);
+const ramp = (t, a, b) => smooth(clamp((t - a) / (b - a)));
+const easeOut = k => 1 - (1 - k) ** 3;
+function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
+function lg(x0, y0, x1, y1, stops) { const g = ctx.createLinearGradient(x0, y0, x1, y1); stops.forEach((c, i) => g.addColorStop(i / (stops.length - 1), c)); return g; }
+function rg(x, y, r0, r1, stops) { const g = ctx.createRadialGradient(x, y, r0, x, y, r1); stops.forEach((c, i) => g.addColorStop(i / (stops.length - 1), c)); return g; }
+function ell(x, y, rx, ry, fill, rot = 0) { ctx.beginPath(); ctx.ellipse(x, y, Math.abs(rx), Math.abs(ry), rot, 0, 7); ctx.fillStyle = fill; ctx.fill(); }
+function sketch(col, w, seed) { // STYLE.md: coloured ~2 px line with a fixed, seeded sketch offset
+  const r = rng(seed); ctx.strokeStyle = col; ctx.lineWidth = w; ctx.lineJoin = "round"; ctx.lineCap = "round"; ctx.stroke();
+  ctx.save(); ctx.translate((r() - 0.5) * 1.1, (r() - 0.5) * 1.1); ctx.globalAlpha *= 0.4; ctx.lineWidth = w * 0.6; ctx.stroke(); ctx.restore();
+}
+function shape(pts, close = true) { // smooth path through points (quadratic midpoints)
+  const n = pts.length / 2; ctx.beginPath();
+  if (!close) { ctx.moveTo(pts[0], pts[1]); for (let i = 1; i < n - 1; i++) { const mx = (pts[2 * i] + pts[2 * i + 2]) / 2, my = (pts[2 * i + 1] + pts[2 * i + 3]) / 2; ctx.quadraticCurveTo(pts[2 * i], pts[2 * i + 1], mx, my); } ctx.lineTo(pts[2 * n - 2], pts[2 * n - 1]); return; }
+  const mx = i => (pts[(2 * i) % (2 * n)] + pts[(2 * i + 2) % (2 * n)]) / 2, my = i => (pts[(2 * i + 1) % (2 * n)] + pts[(2 * i + 3) % (2 * n)]) / 2;
+  ctx.moveTo(mx(n - 1), my(n - 1)); for (let i = 0; i < n; i++) ctx.quadraticCurveTo(pts[2 * i], pts[2 * i + 1], mx(i), my(i)); ctx.closePath();
+}
+function fillShape(pts, fill, line, lw, seed) { shape(pts); ctx.fillStyle = fill; ctx.fill(); if (line) sketch(line, lw, seed); }
+// palette and line colours (kaliya/STYLE.md, measured from Destroyer)
+const C = { goldL: "#fcec0b", gold: "#f2b607", goldD: "#bc8a0d", goldHi: "#f8d67e", goldLine: "#794c00",
+  skin: "#f6d29a", skinS: "#d9a36a", skinLine: "#896c3a", armor: "#66b3ca", armorS: "#3f86a8", armorL: "#bdf3f8", armorLine: "#4a5c66",
+  red: "#cc512e", redL: "#e4791a", redLine: "#6e2a10", hair: "#2a1a12", hairL: "#5a3418", white: "#f7f9fb", dust: "#e8b77a" };
+
+/* ---------- assets ---------- */
+const A = window.ASSETS; const IMG = {};
+async function svgImg(b64) {
+  const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  const txt = await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+  const img = new Image(); img.src = URL.createObjectURL(new Blob([txt], { type: "image/svg+xml" })); await img.decode(); return img;
+}
+async function bmp(b64, w, h, scale) { const img = await svgImg(b64), c = new OffscreenCanvas(Math.ceil(w * scale), Math.ceil(h * scale)); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); return createImageBitmap(c); }
+const ready = (async () => {
+  IMG.sky = await bmp(A.sky.svg, A.sky.w, A.sky.h, 2);
+  IMG.ground = await bmp(A.ground.svg, A.ground.w, A.ground.h, 1.5);
+  IMG.chariot = await bmp(A.chariot.svg, A.chariot.w, A.chariot.h, 1.6);
+  IMG.wheel = await bmp(A.wheel.svg, A.wheel.r * 2, A.wheel.r * 2, 2);
+})();
+
+/* =================================================================
+   SHARED PIECES
+   ================================================================= */
+function dustPuff(x, y, r, a, seed) { // STYLE.md: soft airbrushed volume, light top, shadow bottom, no outline
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = a * 0.8; ctx.translate(x, y); ctx.scale(1, 0.8);
+  ctx.fillStyle = rg(-r * 0.15, -r * 0.2, 0, r, ["rgba(255,236,200,0.85)", "rgba(245,212,165,0.45)", "rgba(235,195,145,0)"]); ctx.fillRect(-r * 1.3, -r * 1.3, r * 2.6, r * 2.6); ctx.restore();
+  ctx.globalAlpha = 1;
+}
+function dustCloud(x, y, size, a, t, seed) { const r = rng(seed); for (let i = 0; i < 7; i++) dustPuff(x + (r() - 0.5) * size * 1.6, y + (r() - 0.5) * size * 0.6 - Math.sin(t * 2 + i) * 4, size * (0.4 + r() * 0.5), a * (0.5 + r() * 0.5), seed + i); }
+// a foot soldier of the formation, origin at the feet; s = scale (1 → about 70 px tall), dir = facing (-1 left / 1 right)
+function soldier(x, y, s, dir, seed, opt = {}) {
+  const r = rng(seed); const tunic = r() < 0.5 ? C.red : "#b8401f", plume = r() < 0.5 ? "#d62a2a" : "#f2b607";
+  ctx.save(); ctx.translate(x, y); ctx.scale(s * dir, s); if (opt.rot) ctx.rotate(opt.rot);
+  if (s < 0.28) { // far away: shield, helmet glint and spear only
+    ctx.strokeStyle = "#5a3a1a"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(10, -90); ctx.lineTo(10, 0); ctx.stroke();
+    ell(0, -55, 12, 30, C.red); ell(-4, -36, 14, 14, C.goldD); ell(0, -78, 8, 8, C.gold); ctx.restore(); return; }
+  const lw = 1.6 / s;
+  // spear (behind)
+  ctx.strokeStyle = C.goldLine; ctx.lineWidth = 4.2; ctx.beginPath(); ctx.moveTo(14, -112); ctx.lineTo(14, 2); ctx.stroke();
+  ctx.strokeStyle = "#8a5a2a"; ctx.lineWidth = 2.6; ctx.stroke();
+  fillShape([14, -126, 19, -112, 14, -106, 9, -112], "#e6eef4", "#4a5c66", lw, seed);
+  // legs + dhoti
+  ctx.strokeStyle = C.skinS; ctx.lineWidth = 6; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(-5, -22); ctx.lineTo(-6, -2); ctx.moveTo(5, -22); ctx.lineTo(6, -2); ctx.stroke();
+  fillShape([-14, -46, 14, -46, 16, -22, 0, -18, -16, -22], tunic, C.redLine, lw, seed + 1);
+  // torso: bronze armour
+  fillShape([-13, -74, 13, -74, 15, -48, -15, -48], lg(-13, -74, 13, -48, [C.gold, C.goldD]), C.goldLine, lw, seed + 2);
+  // head + helmet + plume
+  ell(0, -80, 7, 8, C.skin); shape([-9, -82, -8, -94, 0, -99, 8, -94, 9, -82]); ctx.fillStyle = lg(0, -99, 0, -82, [C.goldL, C.goldD]); ctx.fill(); sketch(C.goldLine, lw, seed + 3);
+  fillShape([0, -99, -5, -112, 6, -110, 3, -98], plume, C.redLine, lw * 0.8, seed + 4);
+  // shield in front
+  ctx.beginPath(); ctx.arc(-8, -54, 15, 0, 7); ctx.fillStyle = rg(-12, -60, 2, 16, [C.goldHi, C.gold, C.goldD]); ctx.fill(); sketch(C.goldLine, lw, seed + 5);
+  ell(-8, -54, 4.5, 4.5, "#c0281e"); ctx.beginPath(); ctx.arc(-8, -54, 11, 0, 7); ctx.strokeStyle = "rgba(121,76,0,0.5)"; ctx.lineWidth = 1 / s; ctx.stroke();
+  ctx.restore();
+}
+function glint(x, y, s, a) { if (a <= 0.02) return; ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = a; ctx.fillStyle = "#fff6c8";
+  ctx.fillRect(x - s * 3, y - 0.6, s * 6, 1.2); ctx.fillRect(x - 0.6, y - s * 3, 1.2, s * 6); ell(x, y, s, s, "#ffffff"); ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over"; }
+function flag(x, y, h, t, col, seed) { // banner on a pole
+  ctx.strokeStyle = C.goldLine; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - h); ctx.stroke();
+  const w = h * 0.45, wv = k => Math.sin(t * 5 + seed + k * 2) * h * 0.05;
+  ctx.beginPath(); ctx.moveTo(x, y - h); ctx.quadraticCurveTo(x + w * 0.5, y - h + wv(0), x + w, y - h + h * 0.12 + wv(1)); ctx.quadraticCurveTo(x + w * 0.5, y - h + h * 0.2 + wv(2), x, y - h + h * 0.28); ctx.closePath();
+  ctx.fillStyle = col; ctx.fill(); sketch(C.redLine, 1.4, seed);
+}
+
+/* =================================================================
+   WIDE SHOTS (A: 0–4 s, D: 12–15 s) — the spiral formation from above
+   ================================================================= */
+const SP = { R0: 340, R1: 60, turns: 2.6, step: 19 };
+SP.k = (SP.R0 - SP.R1) / (SP.turns * 2 * Math.PI);
+function spiralAt(L) { // arc length L from the outer mouth -> ground point; mouth on the left
+  // invert arc length numerically: dL = r dθ
+  let th = 0, l = 0; while (l < L && th < SP.turns * 2 * Math.PI) { const r = SP.R0 - SP.k * th; th += 0.01; l += r * 0.01; }
+  const r = SP.R0 - SP.k * th, a = Math.PI - th * 1; return { X: r * Math.cos(a), Z: r * Math.sin(a), th, r };
+}
+const SPIRAL = (() => { const pts = []; for (let L = 0; L < 5200; L += SP.step) { const p = spiralAt(L); if (p.th >= SP.turns * 2 * Math.PI - 0.02) break; pts.push({ L, ...p }); } return pts; })();
+function wideCam(t) { // screen = centre + (ground) * scale, ground Z squashed for the high angle
+  if (t < 4) { const k = ramp(t, 0, 4); return { cx: 360, cy: lerp(760, 790, k), s: lerp(0.98, 1.12, k), tilt: 0.6, hz: lerp(260, 200, k) }; }
+  const k = ramp(t, 12, 15); return { cx: lerp(380, 360, k), cy: lerp(780, 740, k), s: lerp(1.15, 1.0, k), tilt: 0.6, hz: 230 };
+}
+const proj = (c, X, Z) => ({ x: c.cx + X * c.s, y: c.cy + Z * c.s * c.tilt, d: 0.75 + 0.35 * ((Z + 340) / 680) });
+function drawWide(t, shotD) {
+  const c = wideCam(t);
+  // sky band (traced) and desert floor (traced, squashed for the high angle)
+  ctx.drawImage(IMG.sky, -40, c.hz - 420, 800, 420);
+  ctx.fillStyle = "#a67b45"; ctx.fillRect(0, c.hz, W, H - c.hz);
+  const gh = (H - c.hz) / 2 + 40; for (let i = 0; i < 2; i++) ctx.drawImage(IMG.ground, -60, c.hz + i * gh - 10, 840, gh + 20);
+  ctx.fillStyle = lg(0, c.hz - 10, 0, c.hz + 160, ["rgba(250,210,170,0.85)", "rgba(240,190,140,0)"]); ctx.fillRect(0, c.hz - 10, W, 170);
+  // formation shadow + aura on the ground
+  ctx.save(); ctx.translate(c.cx, c.cy); ctx.scale(1, c.tilt);
+  ctx.fillStyle = rg(0, 0, 40, SP.R0 * c.s * 1.15, ["rgba(80,40,20,0.35)", "rgba(80,40,20,0.15)", "rgba(80,40,20,0)"]); ctx.fillRect(-500, -500, 1000, 1000); ctx.restore();
+  // soldiers along the spiral; the mouth closes in shot D
+  const close = shotD ? ramp(t, 13.4, 14.3) : 0, gap = lerp(70, 0, close), spin = t * 6;
+  const list = [];
+  for (let i = 0; i < SPIRAL.length; i++) { const L = SPIRAL[i].L + gap - spin % SP.step; const p = spiralAt(Math.max(0, L)); if (L < gap) continue;
+    const q = proj(c, p.X, p.Z); list.push({ q, i, ring: p.th }); }
+  // the chariot inside the formation (shot D)
+  let ch = null;
+  if (shotD) { const u = ramp(t, 12.0, 14.0);
+    const enterL = lerp(-260, 420, u), inner = spiralAt(Math.max(0, enterL)), rr = inner.r - SP.k * Math.PI;
+    let X, Z; if (enterL < 0) { X = -SP.R0 + enterL * 0.9 - 10; Z = 18; } else { const a = Math.PI - inner.th; X = rr * Math.cos(a); Z = rr * Math.sin(a); }
+    const q = proj(c, X, Z), prev = (() => { const u2 = ramp(t - 0.05, 12.0, 14.0), L2 = lerp(-260, 420, u2), p2 = spiralAt(Math.max(0, L2)), r2 = p2.r - SP.k * Math.PI; return L2 < 0 ? proj(c, -SP.R0 + L2 * 0.9 - 10, 18) : proj(c, r2 * Math.cos(Math.PI - p2.th), r2 * Math.sin(Math.PI - p2.th)); })();
+    ch = { q, dir: q.x - prev.x > 0.2 ? 1 : -1 }; list.push({ q, chariot: true }); }
+  list.sort((a, b) => a.q.y - b.q.y);
+  const r = rng(3);
+  for (const it of list) {
+    if (it.chariot) { drawSmallChariot(t, it.q.x, it.q.y, 0.34 * c.s, ch.dir); continue; }
+    soldier(it.q.x, it.q.y, 0.46 * c.s * it.q.d, it.i % 2 ? 1 : -1, it.i);
+    glint(it.q.x - 4 * c.s, it.q.y - 25 * c.s * it.q.d, 2, Math.max(0, Math.sin(t * 3 + it.i * 1.7)) ** 12);
+    if (it.i % 23 === 0) flag(it.q.x + 4, it.q.y, 46 * c.s * it.q.d, t, it.i % 2 ? "#f08a1a" : "#d62a2a", it.i);
+  }
+  // centre: Drona's standard
+  const cq = proj(c, 0, 0); flag(cq.x, cq.y, 120 * c.s, t, "#f2b607", 9);
+  // drifting dust haze
+  const rr = rng(21); for (let i = 0; i < 10; i++) { const x = (rr() * 900 + t * (12 + rr() * 18)) % 900 - 90, y = c.hz + 60 + rr() * 700; dustPuff(x, y, 60 + rr() * 90, 0.22, i); }
+  // golden trail behind the chariot
+  if (ch) { ctx.globalCompositeOperation = "lighter"; ctx.fillStyle = rg(ch.q.x, ch.q.y - 10, 0, 60, ["rgba(252,236,11,0.45)", "rgba(242,182,7,0)"]); ctx.fillRect(ch.q.x - 60, ch.q.y - 70, 120, 120); ctx.globalCompositeOperation = "source-over"; }
+}
+function drawSmallChariot(t, x, y, s, dir) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s * -dir, s); // sprite faces left
+  dustCloud(160, -10, 60, 0.7, t, 5);
+  const ch = A.chariot; ctx.drawImage(IMG.chariot, -ch.w / 2, -ch.h, ch.w, ch.h);
+  ctx.restore();
+}
+
+/* =================================================================
+   SHOT B (4–7.6 s): Abhimanyu close-up, drawing his bow
+   Local units: head height ≈ 100, origin at the face.
+   ================================================================= */
+// tapered limb: a quad from a (width wa) to b (width wb), coloured outline
+function limb(a, b, wa, wb, fill, line, seed) {
+  const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
+  ctx.beginPath(); ctx.moveTo(a.x + nx * wa / 2, a.y + ny * wa / 2); ctx.lineTo(b.x + nx * wb / 2, b.y + ny * wb / 2);
+  ctx.arc(b.x, b.y, wb / 2, Math.atan2(ny, nx), Math.atan2(ny, nx) + Math.PI, true);
+  ctx.lineTo(a.x - nx * wa / 2, a.y - ny * wa / 2); ctx.arc(a.x, a.y, wa / 2, Math.atan2(-ny, -nx), Math.atan2(-ny, -nx) + Math.PI, true); ctx.closePath();
+  ctx.fillStyle = fill; ctx.fill(); sketch(line, 2, seed);
+  return { nx, ny };
+}
+function abhimanyuBust(t) {
+  // archer's stance: left shoulder toward the target (screen-left), bow arm extended, right hand draws to the jaw
+  const draw = easeOut(ramp(t, 4.9, 6.0)), release = t > 7.05, snap = release ? easeOut(clamp((t - 7.05) / 0.12)) : 0;
+  const wind = k => Math.sin(t * 7 + k) * 7 + Math.sin(t * 11.3 + k * 2) * 3;
+  const grip = { x: -228, y: 90 };
+  const anchor = { x: lerp(grip.x + 50, 30, draw) + snap * 36, y: lerp(grip.y, 52, draw) - snap * 4 };
+  // ---- hair streaming back to the right
+  for (let i = 0; i < 8; i++) {
+    const y0 = -50 + i * 16, len = 130 + i * 22, w = wind(i);
+    ctx.beginPath(); ctx.moveTo(18, y0); ctx.bezierCurveTo(70, y0 - 6 + w * 0.3, 110 + len * 0.3, y0 + 18 + w, 40 + len, y0 + 44 + w * 1.4);
+    ctx.bezierCurveTo(90 + len * 0.3, y0 + 46 + w, 60, y0 + 30, 22, y0 + 28); ctx.closePath();
+    ctx.fillStyle = i % 2 ? C.hair : "#3a2416"; ctx.fill(); sketch("#140a06", 1.6, 300 + i);
+    ctx.strokeStyle = "rgba(140,90,60,0.35)"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(40, y0 + 10); ctx.quadraticCurveTo(90 + len * 0.3, y0 + 24 + w, 30 + len * 0.9, y0 + 40 + w * 1.3); ctx.stroke();
+  }
+  // ---- right arm (behind): shoulder -> elbow out to the right -> hand at the jaw
+  const rsh = { x: 92, y: 132 }, rel = { x: lerp(70, 200, draw) - snap * 8, y: lerp(170, 92, draw) };
+  limb(rsh, rel, 52, 40, lg(rsh.x, rsh.y - 30, rel.x, rel.y + 30, [C.white, "#d8e6ee"]), C.armorLine, 20);
+  // ---- torso: broad shoulders tapering to the waist; blue armour like his father's
+  const torso = [-112, 118, -60, 96, 0, 92, 64, 96, 118, 120, 112, 210, 84, 300, 0, 316, -84, 300, -104, 210];
+  fillShape(torso, lg(-110, 100, 110, 310, [C.armorL, C.armor, C.armor, C.armorS]), C.armorLine, 2.4, 11);
+  ctx.save(); shape(torso); ctx.clip();
+  ctx.fillStyle = rg(-40, 170, 10, 160, ["rgba(255,255,255,0.4)", "rgba(255,255,255,0)"]); ctx.fillRect(-150, 90, 300, 240);
+  ctx.fillStyle = lg(40, 0, 120, 0, ["rgba(40,90,120,0)", "rgba(40,90,120,0.35)"]); ctx.fillRect(40, 90, 90, 240);
+  // chest plates
+  ctx.strokeStyle = "rgba(74,92,102,0.6)"; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.moveTo(-70, 160); ctx.quadraticCurveTo(-20, 200, 10, 168); ctx.stroke(); ctx.beginPath(); ctx.moveTo(10, 168); ctx.quadraticCurveTo(44, 200, 86, 158); ctx.stroke();
+  for (const yy of [240, 266, 292]) { ctx.beginPath(); ctx.moveTo(-90, yy); ctx.quadraticCurveTo(0, yy + 12, 90, yy - 2); ctx.stroke(); }
+  // strap + quiver strap
+  ctx.fillStyle = "#7a4824"; ctx.beginPath(); ctx.moveTo(-64, 98); ctx.lineTo(-40, 96); ctx.lineTo(104, 300); ctx.lineTo(80, 312); ctx.closePath(); ctx.fill(); sketch("#3a2210", 1.4, 12);
+  ctx.restore();
+  // gold collar + chest jewel
+  ctx.strokeStyle = C.goldLine; ctx.lineWidth = 9; ctx.beginPath(); ctx.moveTo(-50, 104); ctx.quadraticCurveTo(-4, 148, 44, 102); ctx.stroke(); ctx.strokeStyle = C.gold; ctx.lineWidth = 6; ctx.stroke();
+  ctx.strokeStyle = C.goldHi; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(-40, 108); ctx.quadraticCurveTo(-4, 140, 34, 106); ctx.stroke();
+  ell(-4, 140, 9, 11, "#d0182e"); ctx.beginPath(); ctx.ellipse(-4, 140, 9, 11, 0, 0, 7); sketch(C.goldLine, 1.6, 13); ell(-7, 136, 3, 4, "rgba(255,190,200,0.8)");
+  // ---- left (bow) arm: shoulder -> elbow -> grip, straight and firm
+  const lsh = { x: -96, y: 134 }, lel = { x: -168, y: 114 };
+  limb(lsh, lel, 50, 40, lg(-200, 100, -96, 160, ["#d8e6ee", C.white]), C.armorLine, 23);
+  limb(lel, { x: grip.x + 18, y: grip.y + 2 }, 40, 30, C.white, C.armorLine, 24);
+  limb({ x: -184, y: 108 }, { x: -214, y: 98 }, 40, 34, lg(0, 80, 0, 120, [C.armorL, C.armor]), C.armorLine, 25);  // bracer
+  // ---- pauldrons (layered plates)
+  for (const sx of [-1, 1]) for (let k = 0; k < 3; k++) {
+    const y = 104 + k * 16, x = sx * (92 + k * 6);
+    shape([x - 34, y + 22, x - 30, y - 6, x, y - 16, x + 30, y - 6, x + 34, y + 22, x, y + 14]);
+    ctx.fillStyle = lg(x, y - 16, x, y + 22, [C.armorL, k === 0 ? C.armor : "#8fd0e6"]); ctx.fill(); sketch(C.armorLine, 1.8, 26 + k + (sx + 1) * 5);
+  }
+  // ---- neck
+  fillShape([-22, 58, 22, 56, 28, 110, -26, 110], lg(-22, 60, 24, 112, [C.skinS, C.skin]), C.skinLine, 1.8, 28);
+  ctx.fillStyle = "rgba(160,100,60,0.35)"; ctx.fillRect(-22, 58, 44, 16);
+  // ---- face, three-quarter to the left
+  const face = [30, -40, 38, 0, 34, 30, 16, 54, -8, 64, -24, 58, -32, 44, -36, 30, -44, 16, -38, 6, -40, -14, -34, -40, 0, -52];
+  fillShape(face, lg(-40, -40, 40, 60, [C.skin, "#f2c88a", "#e2ac72"]), C.skinLine, 2.2, 30);
+  ctx.save(); shape(face); ctx.clip();
+  ctx.fillStyle = lg(4, 0, 40, 0, ["rgba(201,141,85,0)", "rgba(190,128,75,0.6)"]); ctx.fillRect(0, -60, 60, 140);
+  ctx.fillStyle = lg(0, 30, 0, 66, ["rgba(201,141,85,0)", "rgba(190,128,75,0.35)"]); ctx.fillRect(-50, 30, 100, 40);
+  ell(-16, 28, 11, 6, "rgba(233,130,100,0.22)"); ctx.restore();
+  // ear + kundal earring
+  fillShape([24, -4, 36, -10, 40, 12, 30, 20], "#e8b27a", C.skinLine, 1.6, 31);
+  ctx.save(); ctx.translate(33, 20); ctx.rotate(Math.sin(t * 6) * 0.35); ctx.beginPath(); ctx.arc(0, 12, 8, 0, 7); ctx.strokeStyle = C.goldLine; ctx.lineWidth = 5.5; ctx.stroke(); ctx.strokeStyle = C.gold; ctx.lineWidth = 3.4; ctx.stroke(); ctx.restore();
+  // eyes: narrowed, fixed on the target to the left
+  const eye = (x, y, w) => { shape([x - w, y + 1, x - w * 0.1, y - w * 0.36, x + w, y, x, y + w * 0.26]); ctx.fillStyle = "#fffaf0"; ctx.fill();
+    ctx.save(); shape([x - w, y + 1, x - w * 0.1, y - w * 0.36, x + w, y, x, y + w * 0.26]); ctx.clip();
+    ell(x - w * 0.42, y + 0.5, w * 0.36, w * 0.4, "#5a2e14"); ell(x - w * 0.45, y + 0.5, w * 0.17, w * 0.2, "#140a06"); ell(x - w * 0.55, y - 2, w * 0.08, w * 0.08, "#fff"); ctx.restore();
+    ctx.beginPath(); ctx.moveTo(x - w - 1, y + 1); ctx.quadraticCurveTo(x - w * 0.1, y - w * 0.5, x + w + 2, y - 1); ctx.strokeStyle = "#2a1408"; ctx.lineWidth = 3.2; ctx.lineCap = "round"; ctx.stroke(); };
+  eye(6, -6, 14); eye(-28, -5, 8);
+  ctx.lineCap = "round"; ctx.strokeStyle = "#2a1408"; ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.moveTo(-10, -16); ctx.quadraticCurveTo(6, -27, 26, -24); ctx.stroke();
+  ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(-38, -21); ctx.quadraticCurveTo(-30, -22, -20, -15); ctx.stroke();
+  ctx.strokeStyle = C.skinLine; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-31, -8); ctx.quadraticCurveTo(-44, 14, -40, 19); ctx.quadraticCurveTo(-34, 22, -28, 17); ctx.stroke();
+  ctx.strokeStyle = "#9a4a2a"; ctx.lineWidth = 2.6; ctx.beginPath(); ctx.moveTo(-31, 37); ctx.quadraticCurveTo(-22, 35, -12, 38); ctx.stroke();
+  ctx.strokeStyle = "rgba(154,74,42,0.5)"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(-26, 44); ctx.quadraticCurveTo(-20, 46, -15, 44); ctx.stroke();
+  // ---- hair framing the face, then the mukut (crown): wide band, three tiers, side flares
+  fillShape([-34, -38, -46, -10, -44, 22, -36, 6, -34, -18], C.hair, "#140a06", 1.6, 32);
+  fillShape([22, -42, 40, -22, 42, 6, 34, -12, 26, -28], C.hair, "#140a06", 1.6, 33);
+  const tier = (y, hw, h, seed) => { const pts = [-hw, y, -hw * 0.9, y - h * 0.55, -hw * 0.55, y - h * 0.8, -hw * 0.25, y - h * 0.7, 0, y - h, hw * 0.25, y - h * 0.7, hw * 0.55, y - h * 0.8, hw * 0.9, y - h * 0.55, hw, y];
+    fillShape(pts, lg(-hw, y - h, hw, y, [C.goldL, C.gold, C.goldD]), C.goldLine, 2.2, seed); };
+  fillShape([-50, -44, -60, -64, -42, -58, -36, -44], C.gold, C.goldLine, 1.8, 37); // side flares
+  fillShape([46, -50, 58, -70, 40, -62, 34, -48], C.gold, C.goldLine, 1.8, 38);
+  tier(-44, 44, 34, 34); tier(-70, 34, 30, 35); tier(-92, 22, 30, 36);
+  ell(-2, -124, 6, 9, C.goldL); ctx.beginPath(); ctx.ellipse(-2, -124, 6, 9, 0, 0, 7); sketch(C.goldLine, 1.4, 39);
+  fillShape([-46, -40, -2, -56, 42, -46, 42, -36, -2, -46, -46, -30], lg(0, -56, 0, -30, [C.gold, C.goldD]), C.goldLine, 2, 40);
+  for (let k = -3; k <= 3; k++) ell(-2 + k * 12, -43 + Math.abs(k) * 0.8, 2.2, 2.2, C.goldHi);
+  ell(-3, -66, 7, 9, "#d0182e"); ctx.beginPath(); ctx.ellipse(-3, -66, 7, 9, 0, 0, 7); sketch(C.goldLine, 1.4, 41); ell(-5, -69, 2.2, 2.8, "rgba(255,200,210,0.9)");
+  ctx.globalCompositeOperation = "screen"; ctx.strokeStyle = "rgba(255,250,210,0.55)"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-26, -50); ctx.lineTo(-16, -98); ctx.stroke(); ctx.globalCompositeOperation = "source-over";
+  // ---- bow at the grip (gold, recurved), string to the drawing hand, arrow nocked
+  const bend = lerp(0, 34, draw) * (1 - snap), top = { x: grip.x - 30, y: grip.y - 260 }, bot = { x: grip.x - 30, y: grip.y + 260 };
+  const bowPath = () => { ctx.beginPath(); ctx.moveTo(top.x + 16, top.y - 6); ctx.quadraticCurveTo(top.x - 4, top.y + 6, top.x, top.y + 20);
+    ctx.bezierCurveTo(grip.x - 110 - bend, grip.y - 150, grip.x - 110 - bend, grip.y + 150, bot.x, bot.y - 20); ctx.quadraticCurveTo(bot.x - 4, bot.y - 6, bot.x + 16, bot.y + 6); };
+  bowPath(); ctx.strokeStyle = C.goldLine; ctx.lineWidth = 15; ctx.lineCap = "round"; ctx.stroke();
+  bowPath(); ctx.strokeStyle = lg(0, top.y, 0, bot.y, [C.goldL, C.gold, C.goldD, C.gold, C.goldL]); ctx.lineWidth = 10; ctx.stroke();
+  bowPath(); ctx.strokeStyle = "rgba(255,250,210,0.6)"; ctx.lineWidth = 2.5; ctx.stroke();
+  const nock = release ? { x: lerp(anchor.x, grip.x - 20, snap), y: lerp(anchor.y, grip.y, snap) } : anchor;
+  ctx.strokeStyle = "rgba(255,250,230,0.95)"; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(top.x, top.y + 20); ctx.lineTo(nock.x, nock.y); ctx.lineTo(bot.x, bot.y - 20); ctx.stroke();
+  if (!release) {
+    const tip = { x: grip.x - 150, y: grip.y + (anchor.y - grip.y) * 0.05 }, ang = Math.atan2(tip.y - nock.y, tip.x - nock.x), L = Math.hypot(tip.x - nock.x, tip.y - nock.y);
+    ctx.save(); ctx.translate(nock.x, nock.y); ctx.rotate(ang);
+    ctx.strokeStyle = "#5a3a1a"; ctx.lineWidth = 6.5; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(L, 0); ctx.stroke(); ctx.strokeStyle = "#b07a3a"; ctx.lineWidth = 3.8; ctx.stroke();
+    fillShape([L - 2, -10, L + 34, 0, L - 2, 10, L + 6, 0], lg(L, 0, L + 34, 0, [C.goldD, C.goldL]), C.goldLine, 1.6, 42);
+    fillShape([4, 0, 26, -13, 44, -11, 24, 0, 44, 11, 26, 13], "#d62a2a", C.redLine, 1.4, 43);
+    ctx.restore();
+  }
+  // ---- hands: grip fist on the bow, drawing fingers at the jaw
+  const fist = (x, y, r, seed) => { shape([x - r, y - r * 0.6, x - r * 0.2, y - r, x + r, y - r * 0.7, x + r * 1.05, y + r * 0.6, x, y + r, x - r * 0.9, y + r * 0.6]);
+    ctx.fillStyle = lg(x, y - r, x, y + r, [C.skin, C.skinS]); ctx.fill(); sketch(C.skinLine, 2, seed);
+    ctx.strokeStyle = "rgba(137,108,58,0.8)"; ctx.lineWidth = 1.4; for (let k = -1; k <= 1; k++) { ctx.beginPath(); ctx.moveTo(x - r * 0.6, y + k * r * 0.35); ctx.lineTo(x + r * 0.2, y + k * r * 0.35); ctx.stroke(); } };
+  fist(grip.x + 6, grip.y, 22, 44); fist(anchor.x, anchor.y, 20, 45);
+  // ---- chariot front rail across the bottom (gold, ornamented) hides the waist
+  const rail = [-420, 286, -200, 270, 0, 278, 200, 268, 420, 284, 420, 420, -420, 420];
+  fillShape(rail, lg(0, 268, 0, 420, [C.goldL, C.gold, C.goldD]), C.goldLine, 2.6, 50);
+  ctx.save(); shape(rail); ctx.clip(); ctx.strokeStyle = "#cf461c"; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(-420, 312); ctx.bezierCurveTo(-150, 296, 150, 322, 420, 304); ctx.stroke();
+  ctx.strokeStyle = "rgba(121,76,0,0.6)"; ctx.lineWidth = 2; for (let k = -4; k <= 4; k++) { ctx.beginPath(); ctx.arc(k * 90, 360, 26, 0.4, 4.6); ctx.stroke(); }
+  ctx.fillStyle = "rgba(255,250,200,0.5)"; ctx.fillRect(-420, 286, 840, 6); ctx.restore();
+  // ---- sunset rim light on the right edges
+  ctx.globalCompositeOperation = "screen"; ctx.strokeStyle = "rgba(238,189,80,0.8)"; ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.moveTo(32, -34); ctx.quadraticCurveTo(42, 4, 32, 34); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(118, 124); ctx.quadraticCurveTo(116, 210, 88, 296); ctx.stroke();
+  ctx.globalCompositeOperation = "source-over";
+  return { release, snap, grip };
+}
+function drawCloseUp(t) {
+  const k = ramp(t, 4, 7.6), s = lerp(1.42, 1.55, k), shake = t > 7.05 ? Math.sin(t * 90) * 3 * Math.exp(-(t - 7.05) * 10) : 0;
+  const ox = 500 + shake, oy = lerp(470, 455, k);
+  // sky (traced) filling to the horizon, low dust horizon, distant army line
+  ctx.fillStyle = "#f2c9a0"; ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(IMG.sky, -260 + Math.sin(t) * 6, -40, 1240, 1240 * A.sky.h / A.sky.w);
+  ctx.fillStyle = lg(0, 760, 0, 1000, ["rgba(248,200,170,0)", "#f2c9a0"]); ctx.fillRect(0, 760, W, 240);
+  ctx.fillStyle = lg(0, 980, 0, H, ["#e1ad78", "#b98450"]); ctx.fillRect(0, 980, W, H - 980);
+  for (let i = 0; i < 70; i++) { const x = (i * 21 + t * 40) % 780 - 30; soldier(x, 1000, 0.2, 1, 500 + i); }
+  dustCloud(120, 990, 110, 0.45, t, 61); dustCloud(600, 1000, 130, 0.5, t, 62);
+  ctx.strokeStyle = "rgba(255,240,220,0.35)"; ctx.lineWidth = 2; const r = rng(7);
+  for (let i = 0; i < 18; i++) { const y = r() * H, x = (r() * 900 + t * 1400) % 1000 - 140, len = 60 + r() * 120; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + len, y); ctx.stroke(); }
+  ctx.save(); ctx.translate(ox, oy); ctx.scale(s, s); const st = abhimanyuBust(t); ctx.restore();
+  if (st.release) { const u = clamp((t - 7.05) / 0.35), y = oy + st.grip.y * s, x = ox + (st.grip.x - 150) * s - u * 900;
+    ctx.strokeStyle = "rgba(255,240,180,0.85)"; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 280, y); ctx.stroke();
+    ctx.globalCompositeOperation = "lighter"; ctx.fillStyle = rg(ox + st.grip.x * s, y, 0, 140, [`rgba(255,240,170,${0.8 * (1 - u)})`, "rgba(242,182,7,0)"]); ctx.fillRect(0, y - 160, 720, 320); ctx.globalCompositeOperation = "source-over"; }
+  dustCloud(60, 1200, 150, 0.5, t, 63); dustCloud(660, 1230, 170, 0.55, t, 64);
+}
+
+/* =================================================================
+   SHOT C (7.6–12 s): the chariot charges and breaks the outer ring
+   ================================================================= */
+function smallAbhimanyu(x, y, s, t, drawn) { // the warrior on the chariot, facing left with his bow (sprite-local units)
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  ctx.strokeStyle = C.goldLine; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(-34, -70); ctx.quadraticCurveTo(-54, -30, -34, 10); ctx.stroke(); ctx.strokeStyle = C.gold; ctx.lineWidth = 3.5; ctx.stroke();
+  ctx.strokeStyle = "rgba(255,250,230,0.9)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(-34, -70); ctx.lineTo(-34 + drawn * 30, -30); ctx.lineTo(-34, 10); ctx.stroke();
+  // hair streaming back
+  fillShape([4, -66, 30, -62 + Math.sin(t * 9) * 3, 42, -50, 30, -44, 6, -48], C.hair, "#140a06", 1.2, 81);
+  fillShape([-14, -40, 14, -40, 18, 6, -16, 6], lg(0, -40, 0, 6, [C.armorL, C.armor]), C.armorLine, 1.4, 82);
+  ctx.strokeStyle = C.armorLine; ctx.lineWidth = 9; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(-10, -32); ctx.lineTo(-34, -30); ctx.moveTo(10, -32); ctx.lineTo(-34 + drawn * 30, -30); ctx.stroke();
+  ctx.strokeStyle = C.white; ctx.lineWidth = 6; ctx.stroke();
+  ell(-3, -54, 9, 11, C.skin); ctx.beginPath(); ctx.ellipse(-3, -54, 9, 11, 0, 0, 7); sketch(C.skinLine, 1.2, 83);
+  fillShape([-12, -60, -8, -78, -2, -86, 4, -78, 8, -60, -2, -64], lg(0, -86, 0, -60, [C.goldL, C.goldD]), C.goldLine, 1.3, 84);
+  ctx.restore();
+}
+function drawTracking(t) {
+  const u = t - 7.6, speed = 900; // ground speed in px/s (chariot moves left, world moves right)
+  ctx.fillStyle = "#f2c9a0"; ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(IMG.sky, -200, -60, 1120, 1120 * A.sky.h / A.sky.w);
+  ctx.fillStyle = lg(0, 560, 0, 650, ["rgba(242,201,160,0)", "#f2c9a0"]); ctx.fillRect(0, 560, W, 90);
+  // distant army along the horizon, faint (distance: no outlines)
+  ctx.fillStyle = "rgba(120,70,60,0.45)";
+  for (let i = 0; i < 80; i++) { const x = ((i * 13 + u * 30) % 1040) - 160; ctx.fillRect(x, 600, 5, 30); ctx.fillRect(x + 2, 570, 1.4, 30); }
+  // desert floor: traced plate scrolling, with a faster near band
+  const off = (u * speed * 0.55) % 720;
+  for (let i = -1; i < 2; i++) ctx.drawImage(IMG.ground, i * 720 + off, 630, 722, 420);
+  ctx.fillStyle = lg(0, 1040, 0, H, ["#8a6236", "#6e4c2a"]); ctx.fillRect(0, 1040, W, H - 1040);
+  const r = rng(4); for (let i = 0; i < 40; i++) { const x = ((r() * 900 + u * speed) % 900) - 90, y = 1060 + r() * 210; ell(x, y, 6 + r() * 10, 3 + r() * 4, "rgba(70,48,26,0.8)"); }
+  ctx.fillStyle = lg(0, 620, 0, 700, ["rgba(250,215,170,0.8)", "rgba(250,215,170,0)"]); ctx.fillRect(0, 620, W, 80);
+  // the outer ring of the formation rushes in from the left and is broken through at ~10.4 s
+  const hit = 10.35, knocked = [];
+  for (let i = 0; i < 9; i++) {
+    const baseX = -260 - i * 72 + (t - 9.0) * speed * 0.9, y = 1010 + (i % 2) * 22, near = i % 2;
+    if (baseX < -120 || baseX > 840) continue;
+    const tau = t - hit - i * 0.035;
+    if (tau > 0 && Math.abs(baseX - 330) < 260) { // knocked aside
+      const dir = i % 3 === 0 ? 1 : -1, k = clamp(tau / 0.8);
+      knocked.push(() => { soldier(baseX + dir * 60 * k, y - 260 * k + 320 * k * k, near ? 1.5 : 1.3, -1, 700 + i, { rot: dir * 1.6 * k });
+        dustCloud(baseX, y - 20, 80, 0.7 * (1 - k), t, 90 + i); });
+    } else soldier(baseX, y, near ? 1.5 : 1.3, 1, 700 + i);
+  }
+  // the chariot: traced artwork, scaled; bobbing; wheel hub spinning; Abhimanyu standing in it
+  const ch = A.chariot, sc = 1.22, bob = Math.sin(t * 20) * 3, x0 = 360 - ch.w * sc / 2 + 40, y0 = 1050 - ch.h * sc + bob;
+  dustCloud(x0 + ch.w * sc + 40, 1010, 120, 0.75, t, 31); dustCloud(x0 + ch.w * sc + 160, 990, 140, 0.55, t, 32);
+  ctx.save(); ctx.translate(x0, y0); ctx.scale(sc, sc);
+  const drawn = 0.5 + 0.5 * Math.sin(t * 6);
+  smallAbhimanyu(366, 124, 1.0, t, t > 8.2 ? drawn : 0);
+  ctx.drawImage(IMG.chariot, 0, 0, ch.w, ch.h);
+  const wl = A.wheel; ctx.save(); ctx.translate(wl.cx, wl.cy); ctx.rotate(-u * 14); ctx.drawImage(IMG.wheel, -wl.r, -wl.r, wl.r * 2, wl.r * 2); ctx.restore();
+  ctx.restore();
+  knocked.forEach(f => f());
+  // dust at the hooves and wheels (hides the horses' still legs)
+  for (let i = 0; i < 5; i++) dustCloud(x0 + (40 + i * 110) * sc, 1040, 70, 0.8, t + i, 40 + i);
+  // arrows loosed forward (left) at 8.4, 9.0, 9.6 s
+  for (const ta of [8.4, 9.0, 9.6]) { const k = (t - ta) / 0.5; if (k < 0 || k > 1) continue; const ax = x0 + 300 * sc - k * 700, ay = y0 + 80 * sc - k * 30;
+    ctx.strokeStyle = "rgba(255,240,190,0.7)"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ax + 140, ay + 6); ctx.stroke(); ctx.strokeStyle = "#5a3a1a"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ax + 50, ay + 2); ctx.stroke(); }
+  // impact flash
+  const fk = t - hit; if (fk > 0 && fk < 0.5) { ctx.globalCompositeOperation = "lighter"; ctx.fillStyle = rg(300, 900, 0, 360, [`rgba(255,236,170,${0.7 * (1 - fk / 0.5)})`, "rgba(242,182,7,0)"]); ctx.fillRect(0, 500, W, 800); ctx.globalCompositeOperation = "source-over"; }
+  // foreground dust streaking past
+  const rr = rng(8); for (let i = 0; i < 6; i++) { const x = ((rr() * 1100 + u * speed * 1.3) % 1100) - 180; dustPuff(x, 1180 + rr() * 80, 90 + rr() * 60, 0.5, i); }
+}
+
+/* =================================================================
+   FRAME
+   ================================================================= */
+function drawFrame(t) {
+  t = clamp(t, 0, DURATION);
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
+  if (t < 4) drawWide(t, false);
+  else if (t < 7.6) drawCloseUp(t);
+  else if (t < 12) drawTracking(t);
+  else drawWide(t, true);
+  // warm grade + vignette, fades
+  ctx.globalCompositeOperation = "multiply"; ctx.fillStyle = rg(360, 640, 300, 900, ["rgba(255,255,255,1)", "rgba(200,160,140,1)"]); ctx.fillRect(0, 0, W, H); ctx.globalCompositeOperation = "source-over";
+  const cut = Math.min(...[4, 7.6, 12].map(c => Math.abs(t - c))); if (cut < 0.08) { ctx.fillStyle = `rgba(255,240,210,${0.5 * (1 - cut / 0.08)})`; ctx.fillRect(0, 0, W, H); }
+  const fade = Math.max(1 - ramp(t, 0, 0.6), ramp(t, 14.3, 15)); if (fade > 0) { ctx.fillStyle = `rgba(0,0,0,${fade})`; ctx.fillRect(0, 0, W, H); }
+}
+window.renderAt = async t => { await ready; drawFrame(t); };
+
+/* ---------- playback ---------- */
+if (new URLSearchParams(location.search).has("capture")) document.body.classList.add("capture");
+else ready.then(() => {
+  const playBtn = document.getElementById("play"), seek = document.getElementById("seek"), label = document.getElementById("time");
+  let playing = !matchMedia("(prefers-reduced-motion: reduce)").matches, t0 = performance.now(), cur = 0;
+  playBtn.disabled = false; playBtn.textContent = playing ? "Pause" : "Play";
+  const show = t => { drawFrame(t); seek.value = t; label.textContent = t.toFixed(2) + " s"; };
+  function frame(now) { if (playing) { cur = Math.max(0, (now - t0) / 1000) % DURATION; show(cur); } requestAnimationFrame(frame); }
+  playBtn.onclick = () => { playing = !playing; playBtn.textContent = playing ? "Pause" : "Play"; t0 = performance.now() - cur * 1000; };
+  seek.oninput = () => { cur = +seek.value; t0 = performance.now() - cur * 1000; show(cur); };
+  cv.onclick = () => { cur = 0; t0 = performance.now(); };
+  show(0); requestAnimationFrame(frame);
+});
+</script>
+</body>
+</html>
