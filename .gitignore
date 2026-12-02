@@ -1,3 +1,5 @@
 # reanimate skill: deps installed by setup.sh, and per-run capture evidence
 .claude/skills/reanimate/scripts/node_modules/
 .reanimate/
+# video-mode output at max quality is too large for git (see .claude/skills/reanimate/references/video.md)
+destroyer-video/
