@@ -8,91 +8,85 @@ import time
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+import functools
+
 import engine as E
 import shots as X
 
-ZT = 9 / 30   # zoom-through: frames pushing in at the end of a shot, and pulling out at the start of the next
-GOLD_RGB = (226, 164, 42)
+PUSH = 12 / 30     # the outgoing shot's push (or pull) toward its match shape
+SETTLE = 14 / 30   # the incoming shot's move from the matched framing into its own
+SPOT = (540, 860)  # where the matched shape sits on screen at the cut (clear of the caption)
 
-# Each seam is hidden inside a flat gold area that fills the whole frame on both sides of the cut.
-# (shot, local time, guessed world point, search zoom): the exact point is found by find_anchor().
-SEAMS = {
-    0: dict(a=(0, 2.2, (1241, 1119), 3.0), b=(1, 0.0, (1124, 1583), 2.0)),    # Ravana's belt  -> Rama's quiver
-    1: dict(a=(1, 2.2, (1690, 1496), 2.5), b=(2, 0.0, (1240, 1892), 2.0)),    # arrowhead      -> Ravana's belt
-    2: dict(a=(2, 2.2, (1260, 1742), 2.5), b=(3, 0.0, (1200, 1204), 1.2)),    # chest plate    -> chest plate
-    3: dict(a=(3, 1.1, (1200, 1204), 1.2), b=(4, 0.0, (1300, 1144), 4.0)),    # cracked plate  -> falling plate
+# Match cuts: the outgoing shot pushes in (or pulls out) on a shape; the next shot opens on a matching shape at
+# the same screen position and size, then pushes/pulls into its own framing. A straight cut on matching shapes.
+MATCH = {
+    0: dict(a="face", b="face", zf=3.0),     # Ravana's laughing face  -> Rama's face (push in, keeps pushing)
+    1: dict(a="fist", b="fist", zf=2.0),     # Rama's fist on the bow  -> Ravana's raised fist (push in, pull out)
+    2: dict(a="plate", b="plate", zf=1.5),   # Ravana's chest plate    -> the same plate in the insert (push)
+    3: dict(a="plate", b="plate", zf=0.75),  # the cracked plate        -> the falling Ravana's plate (pull out)
 }
-ANCHORS = {}
+
+
+def shot_state(i, t):
+    X.MARKS.clear()
+    res = X.SHOTS[i].fn(t)
+    return res, dict(X.MARKS)
 
 
 def raw(i, t, cam_over=None):
-    bg, fg, cam, ref, blur, post = X.SHOTS[i].fn(t)
+    (bg, fg, cam, ref, blur, post), _ = shot_state(i, t)
     img = E.compose(bg, fg, cam_over or cam, ref, blur)
     if post:
         img = post(img)
     return img
 
 
-def find_anchor(i, t, guess, zs, win=260):
-    """The gold point farthest from any line near `guess`, and the zoom at which gold fills the frame."""
-    from scipy.ndimage import distance_transform_edt
-    _, _, cam, _, _, _ = X.SHOTS[i].fn(t)
-    img = np.asarray(raw(i, t, (guess[0], guess[1], zs, cam[3])).convert("RGB")).astype(int)
-    gold = (np.abs(img - np.array(GOLD_RGB)).sum(2) < 40)
-    dist = distance_transform_edt(gold)
-    cy, cx = E.H // 2, E.W // 2
-    box = dist[cy - win:cy + win, cx - win:cx + win]
-    py, px = np.unravel_index(np.argmax(box), box.shape)
-    r_px = box[py, px]
-    # undo the camera (rotation included) to get the world point
-    dx, dy = px - win, py - win
-    rr = math.radians(-cam[3])
-    wx = guess[0] + (dx * math.cos(rr) - dy * math.sin(rr)) / zs
-    wy = guess[1] + (dx * math.sin(rr) + dy * math.cos(rr)) / zs
-    z_fill = zs * math.hypot(E.W / 2, E.H / 2) / max(r_px - 3, 1) * 1.08
-    return (wx, wy), z_fill, r_px
-
-
-def anchors():
-    if ANCHORS:
-        return ANCHORS
-    for k, sd in SEAMS.items():
-        for side in ("a", "b"):
-            i, t, guess, zs = sd[side]
-            t = min(t, X.SHOTS[i].dur - 1e-3)
-            pt, zf, r = find_anchor(i, t, guess, zs)
-            ANCHORS[(k, side)] = (pt, zf)
-            print(f"seam {k}{side}: shot {i + 1} at {pt[0]:.1f},{pt[1]:.1f}  clear r={r:.0f}px  fill zoom {zf:.1f}",
-                  flush=True)
-    return ANCHORS
-
-
-def zoom_cam(cam, anchor, z_fill, u):
-    """u: 0 = the shot's own camera, 1 = filled with gold at the anchor. Zoom is interpolated in log space;
-    the anchor glides to the frame centre in screen space so it never leaves the frame."""
+def lerp_cam(cam, mark, z_to, spot, u):
+    """Blend from the shot's own camera (u=0) to a camera that puts `mark` at screen `spot` at zoom z_to (u=1).
+    Zoom moves in log space and the mark's screen position glides, so the move reads as one camera push."""
     x, y, z, r = cam
-    zz = math.exp(math.log(z) + (math.log(z_fill) - math.log(z)) * u)
-    ox, oy = (anchor[0] - x) * z, (anchor[1] - y) * z      # anchor's screen offset under the shot's camera
-    k = 1 - u
-    return (anchor[0] - ox * k / zz, anchor[1] - oy * k / zz, zz, r * k)
+    zz = math.exp(math.log(z) + (math.log(z_to) - math.log(z)) * u)
+    ox, oy = (mark[0] - x) * z, (mark[1] - y) * z              # mark's screen offset from centre now
+    tx, ty = spot[0] - E.W / 2, spot[1] - E.H / 2               # wanted offset at the cut
+    sx, sy = ox + (tx - ox) * u, oy + (ty - oy) * u
+    return (mark[0] - sx / zz, mark[1] - sy / zz, zz, r * (1 - u))
+
+
+def end_state(i):
+    """Camera and on-screen size of the match shape on the outgoing shot's last frame."""
+    sh = X.SHOTS[i]
+    t = sh.dur - 1 / E.FPS
+    (_, _, cam, _, _, _), mk = shot_state(i, t)
+    m = MATCH[i]
+    x, y, s = mk[m["a"]]
+    z_end = cam[2] * m["zf"]
+    return s * z_end
 
 
 def frame(i, t):
-    """Finished frame of shot i at local time t. Ends push into gold; starts pull out of gold. No dissolve."""
+    """Finished frame of shot i at local time t. Ends with a push on the match shape; starts on the matching shape
+    framed identically, then moves into its own framing. Straight cut in between: no dissolve, no effect."""
     sh = X.SHOTS[i]
-    A = anchors()
-    cam = X.SHOTS[i].fn(t)[2]
+    (bg, fg, cam, ref, blur, post), mk = shot_state(i, t)
     over = None
-    if i in SEAMS and t > sh.dur - ZT:                      # push in to fill
-        pt, zf = A[(i, "a")]
-        u = (t - (sh.dur - ZT)) / ZT                       # reaches 1 on the shot's last frame
-        u = min(1.0, u * ZT / (ZT - 1 / E.FPS))
-        over = zoom_cam(cam, pt, zf, u ** 2)               # accelerate in
-    elif i - 1 in SEAMS and t < ZT:                         # pull out of fill
-        pt, zf = A[(i - 1, "b")]
-        u = 1 - t / ZT
-        over = zoom_cam(cam, pt, zf, u ** 2)               # decelerate out
-    img = raw(i, t, over)
+    if i in MATCH and t > sh.dur - PUSH:
+        m = MATCH[i]
+        u = min(1.0, (t - (sh.dur - PUSH)) / (PUSH - 1 / E.FPS))
+        u = E.ease(u) * 0.5 + u * u * 0.5                       # starts gently, still moving at the cut
+        over = lerp_cam(cam, mk[m["a"]], cam[2] * m["zf"], SPOT, u)
+    elif i - 1 in MATCH and t < SETTLE:
+        if "_end" not in MATCH[i - 1]:
+            MATCH[i - 1]["_end"] = end_state(i - 1)
+        m = MATCH[i - 1]
+        x, y, s = mk[m["b"]]
+        size_px = m["_end"] * (1.04 if m["zf"] > 1 else 0.96)   # carry the motion one step on
+        z0 = size_px / s
+        u = 1 - t / SETTLE
+        u = u * u * (3 - 2 * u) * 0.5 + u * 0.5
+        over = lerp_cam(cam, (x, y), z0, SPOT, u)
+    img = E.compose(bg, fg, over or cam, ref, blur)
+    if post:
+        img = post(img)
     gt = X.STARTS[i] + t
     img = E.finish_frame(img, gt)
     return E.caption(img, gt)

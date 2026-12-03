@@ -187,6 +187,25 @@ def flash(img, amt):
     return Image.fromarray(a.clip(0, 255).astype(np.uint8))
 
 
+# ================================================================ match marks
+MARKS = {}   # per shot call: name -> (world x, world y, world size); used to line up the match cuts
+
+
+def rot_pt(p, deg):
+    a = math.radians(deg)
+    return (p[0] * math.cos(a) - p[1] * math.sin(a), p[0] * math.sin(a) + p[1] * math.cos(a))
+
+
+def world(root, sc, local, rot=0.0):
+    p = rot_pt(local, rot)
+    return (root[0] + sc * p[0], root[1] + sc * p[1])
+
+
+def mark(name, root, sc, local, size, rot=0.0):
+    x, y = world(root, sc, local, rot)
+    MARKS[name] = (x, y, size * sc)
+
+
 # ================================================================ shots
 class Shot:
     def __init__(self, name, dur, fn, enter="push"):
@@ -219,6 +238,9 @@ def shot1(t):
     v2 = drawn(0.85, A.vanara, "idle", "va2", 1)
     bob = lambda ph: math.sin(t * 4 + ph) * 4
     chars = at(rv, 1200, 1470, sc) + at(ch, 1105, 1575, sc)
+    nk = (0, -650 + q(head_dy, 1))
+    f = rot_pt((0, -85), head_rot)
+    mark("face", (1200, 1470), sc, (nk[0] + f[0], nk[1] + f[1]), 120)
     front = (at(v1, 700, 1790 + bob(0) + 12 * flinch, 0.85, 8 * flinch)
              + at(v2, 1700, 1810 + bob(1.5) + 12 * flinch, 0.85, -8 * flinch))
     u = ease(t / 2.1)
@@ -269,6 +291,9 @@ def shot2(t):
                             q(breathe, 1), nock, nock, glint)
     lx = drawn(1.0, lak_fig, pick(t, [(0, "neutral"), (0.9, "shock"), (1.6, "neutral")]))
     chars = at(fig, root[0], root[1], sc)
+    f = rot_pt((4, -88), head_rot)
+    mark("face", root, sc, (f[0], -690 + q(breathe, 1) + f[1]), 92)
+    mark("fist", root, sc, grip_w, 34)
     bg = E.set_items("night", t + 2.2) + [("mid", at(lx, 1800, 2150, 0.85))]
     cam = (cx, cy, z, -0.6 + 0.3 * math.sin(t * 1.3))
     return bg, [("chars", chars)], cam, ref, 9, None
@@ -279,8 +304,8 @@ def shot3(t):
     ref = (1200, 1780)
     sc = 1.0
     shock = t >= 1.45
-    af = keys(t, [(0, (-35.0, 92.0)), (0.06, (-150.0, -30.0)), (1.45, (-118.0, -48.0))])
-    ab = keys(t, [(0, (35.0, -92.0)), (0.1, (30.0, -70.0)), (1.45, (122.0, 46.0))])
+    af = keys(t, [(0, (-150.0, -30.0)), (1.45, (-118.0, -48.0))])
+    ab = keys(t, [(0, (30.0, -70.0)), (1.45, (122.0, 46.0))])
     main = pick(t, [(0, "anger"), (1.45, "shock")])
     order = [0, 5, 1, 6, 2, 7, 3, 8, 4]
     side = [("shock" if t >= 1.5 + 0.03 * order.index(i) else "anger") for i in range(9)]
@@ -291,6 +316,11 @@ def shot3(t):
     rv = drawn(sc, ravana_fig, main, side, af, ab, head_dy, head_rot, wob, 0.0, q(heave, 0.002))
     recoil = keys(t, [(0, 0.0), (1.45, 1.0)])
     chars = at(rv, 1200 + 26 * recoil, 2300, sc, 3.5 * recoil)
+    _, _, w = rig.arm(V, V.SH_F, q(af[0], 0.5), q(af[1], 0.5), "f")
+    a = math.radians(q(af[0], 0.5) + q(af[1], 0.5))
+    fist_c = (w[0] - math.sin(a) * 22, w[1] + math.cos(a) * 22)
+    mark("fist", (1200 + 26 * recoil, 2300), sc, fist_c, 46, 3.5 * recoil)
+    mark("plate", (1200 + 26 * recoil, 2300), sc, (0, -400 - 160 * (1 + q(heave, 0.002))), 88, 3.5 * recoil)
     if t >= 1.1:
         u = (t - 1.1) / 1.1
         chars += arrow_fly(560 + 520 * u, 1745, s=1.0, trail=1.0)
@@ -314,6 +344,7 @@ def shot4(t):
     bx = 1200 + jolt
     chars = at(body, bx, 2380, sc)
     plate = (bx, 2380 - 560 * sc)
+    mark("plate", (bx, 2380), sc, (0, -560), 88)
     if hit:
         vib = 3 * math.exp(-6 * (t - IMPACT)) * math.sin(60 * t)
         chars += g(drawn(sc, R.arrow, length=440, lit=True), plate[0], plate[1], vib, sc, 440 + 30, 0)
@@ -355,6 +386,7 @@ def shot5(t):
     jump = lambda ph, t0: -abs(math.sin((t - t0) * 9 + ph)) * 16 if t >= t0 else 0
     v1 = drawn(0.8, A.vanara, "cheer" if t >= 0.3 else "idle", "vb1", 1)
     v2 = drawn(0.85, A.vanara, "cheer" if t >= 0.42 else "idle", "vb2", -1)
+    mark("plate", (1300, 1480), sc, (0, -560), 88, rot)
     chars = (at(rv, 1300, 1480, sc, rot) + dust(1300 + 820 * sc, 1480, t - 1.1, s=1.0)
              + at(rfig, 640, 1600, 0.66))
     front = (at(lf, 1230, 1880 + jump(0, 0.35), 0.78)
