@@ -1,0 +1,4 @@
+out/*
+!out/sheet.png
+!out/check.png
+__pycache__/
