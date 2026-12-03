@@ -34,11 +34,13 @@ def rama_chariot(can, M, t=0.0, expr="aim", near="draw", hnear="hook", draw=1.0,
     return mats
 
 
+RAVANA_RISE = 700      # Ravana's neck base above the floor of his car: the rail meets his waist
+
+
 def ravana_chariot(can, M, expr="roar", spin=0.0, **kw):
     car = ST.part("chariot.ravana", CH.ravana_car, CH.RAVANA_CAR_BOX)
     kw.setdefault("legs", False)
-    mats = ST.ravana(can, chain(M, T(-20, -520)), expr=expr, render=False, **kw)
-    ST.ravana(can, chain(M, T(-20, -520)), expr=expr, **kw)
+    mats = ST.ravana(can, chain(M, T(-20, -RAVANA_RISE)), expr=expr, **kw)
     place(can, car, M)
     wh = ST.part(f"chariot.wheel.ravana.{spin % 45:.0f}", lambda sp=spin % 45: CH.wheel(sp, dark=True, name="ravana"),
                  CH.WHEEL_BOX)
