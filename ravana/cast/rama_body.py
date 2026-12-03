@@ -51,10 +51,18 @@ def legs_svg(pen):
         d /= np.linalg.norm(d)
         calf = np.array([ank - d * 50 + [-26, 0], ank - d * 50 + [26, 0], ank + [22, 30], ank + [-20, 30]], float)
         out.append(shape(calf, SK_D if "back" in name else SK, w=3.6, seed=pen.s(), breaks=2))
-        foot = np.array([ank + [-34, 22], ank + [30, 22], ank + [96, 46], ank + [92, 62], ank + [-38, 62]], float)
-        out.append(shape(foot, SK_D if "back" in name else SK, w=3.6, seed=pen.s(), breaks=2))
-        out.append(ink([ank + [-24, 12], ank + [26, 12]], w=7, col=C.GOLD, seed=pen.s()))
-        out.append(fine([ank + [60, 50], ank + [64, 58]], w=1.6, seed=pen.s()))
+        foot = np.array([ank + [-30, 18], ank + [24, 16], ank + [64, 34], ank + [98, 44], ank + [104, 54], ank + [92, 60],
+                         ank + [-26, 60], ank + [-40, 44]], float)
+        fc = SK_D if "back" in name else SK
+        out.append(shape(foot, fc, w=3.4, seed=pen.s(), breaks=2))
+        if "back" not in name:
+            out.append(clipped(foot, [blob(np.array([ank + [0, 22], ank + [50, 34], ank + [40, 42], ank + [0, 34]]), SK_L,
+                                           seed=pen.s())]))
+        for k in range(3):
+            tx = ank[0] + 74 + k * 9
+            out.append(fine([(tx, ank[1] + 48), (tx + 2, ank[1] + 58)], w=1.6, seed=pen.s()))
+        out.append(ink([ank + [-26, 12], ank + [26, 12]], w=6, col=C.GOLD, seed=pen.s()))
+        out.append(dots([tuple(ank + [-22 + k * 11, 20]) for k in range(5)], r=2.6, col=C.GOLD_L, op=1.0, seed=pen.s()))
         out.append(tube(np.vstack([jj[:-1], jj[-1] - d * 40]), fw, C.SAFFRON if "front" in name else C.SAFFRON,
                         C.RED, name))
         cuff = jj[-1] - d * 42

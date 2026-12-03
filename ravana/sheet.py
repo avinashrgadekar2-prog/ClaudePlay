@@ -68,11 +68,11 @@ def cast_sheet():
     # --- Rama, full figure at full draw
     ST.rama(can, chain(T(290, 440), S(0.52)), expr="aim")
     label(d, (300, 900), "RAMA", 40, anchor="ma")
-    label(d, (330, 946), "blue skin · topknot · saffron dhoti + upper cloth · gold bow", 21, anchor="ma",
+    label(d, (330, 946), "divine: lotus eyes · oval face · halo · blue skin · topknot", 21, anchor="ma",
           weight="Medium")
     # --- Rama heads
-    heads_row(can, d, RH, ["calm", "blink", "aim", "resolve", "surprise", "speak", "smile"], RH.BOX, 0.5,
-              660, 160, (180, 380), crop=0.88, cols=4)
+    heads_row(can, d, RH, ["calm", "blink", "aim", "resolve", "surprise", "speak", "smile"], RH.BOX, 0.39,
+              650, 170, (192, 380), crop=0.95, cols=4)
 
     # --- Ravana, full figure with all ten heads
     ST.ravana(can, chain(T(1790, 520), S(0.4)), expr="sneer", far="sword_down")

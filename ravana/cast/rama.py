@@ -1,6 +1,6 @@
-"""Rama (invented design in the old-cartoon style; heroic, never comic).
-Silhouette: tall V-shaped build, matted hair tied in a topknot (he is in exile), long hair to the shoulders,
-long half-lidded lotus eyes, blue skin, crimson lips, Vaishnava tilak.
+"""Rama, drawn divine rather than comic: a smooth oval face, large calm lotus eyes, fine arched brows, a small
+straight nose, small crimson lips with a faint smile, the Vaishnava tilak, blue skin, black hair in a topknot
+with long locks to the shoulders, and a thin gold halo. The caricature in this film goes on Ravana.
 Faces screen-right in 3/4. Light comes from the upper right, so the back of the head is in shade.
 
 Head local coords: units, y down; neck pivot at NECK.
@@ -16,23 +16,24 @@ from kit import palette as C
 
 SK_D, SK, SK_L = C.RAMA_SKIN
 NECK = (-6.0, 176.0)
-MOUTH_Y = 94.0
-CHIN_Y = 146.0
+MOUTH_Y = 90.0
+CHIN_Y = 130.0
 
+# smooth oval in 3/4: gentle forehead, a short straight nose in the profile, soft rounded chin and jaw
 FACE = [
-    (-100, -96), (-70, -120), (-20, -130), (40, -126), (82, -106), (100, -72), (104, -38), (97, -16),
-    (101, 10), (106, 44), (102, 72), (100, 94), (104, 114), (102, 134), (86, 152), (44, 158), (2, 146),
-    (-36, 116), (-66, 72), (-94, 22), (-108, -38),
+    (-100, -96), (-70, -122), (-20, -134), (40, -130), (80, -112), (98, -82), (102, -48), (100, -22), (104, 2),
+    (111, 26), (116, 42), (113, 51), (104, 55), (105, 66), (107, 78), (103, 86), (104, 94), (99, 106), (87, 119),
+    (64, 130), (30, 132), (-10, 114), (-48, 80), (-82, 36), (-102, -20),
 ]
 
 EXPR = {
-    "calm": dict(eyes="neutral", lid=0.36, look=(0.45, 0.05), brows=(0, 0), mouth="calm", drop=0),
+    "calm": dict(eyes="neutral", lid=0.32, look=(0.5, 0.1), brows=(0, 0), mouth="calm", drop=0),
     "blink": dict(eyes="blink", look=(0.45, 0), brows=(0, 0), mouth="calm", drop=0),
-    "aim": dict(eyes="neutral", lid=0.56, look=(0.95, 0.0), brows=(-7, -5), mouth="firm", drop=0),
-    "resolve": dict(eyes="anger", lid=None, look=(0.8, 0.0), brows=(-12, -12), mouth="firm", drop=0, stern=True),
-    "surprise": dict(eyes="neutral", lid=0.08, look=(0.6, -0.1), brows=(20, 16), mouth="o", drop=10),
-    "speak": dict(eyes="neutral", lid=0.3, look=(0.7, 0.0), brows=(8, 6), mouth="speak", drop=14),
-    "smile": dict(eyes="joy", lid=0.5, look=(0.5, 0.0), brows=(6, 6), mouth="smile", drop=0),
+    "aim": dict(eyes="neutral", lid=0.38, look=(0.95, 0.0), brows=(-3, -2), mouth="firm", drop=0),
+    "resolve": dict(eyes="neutral", lid=0.36, look=(0.9, 0.0), brows=(-6, -5), mouth="firm", drop=0),
+    "surprise": dict(eyes="neutral", lid=0.16, look=(0.6, -0.1), brows=(12, 10), mouth="o", drop=8),
+    "speak": dict(eyes="neutral", lid=0.28, look=(0.7, 0.0), brows=(4, 3), mouth="speak", drop=8),
+    "smile": dict(eyes="joy", lid=0.48, look=(0.5, 0.0), brows=(3, 3), mouth="smile", drop=0),
 }
 
 
@@ -150,121 +151,117 @@ def hair_back(pen=None):
     return "".join(out)
 
 
-def head(expr="calm", crown_on=True):
+def halo(pen=None):
+    """thin gold halo ring with small petal ticks, centred behind the head"""
+    pen = pen or Pen("rama.halo")
+    out = []
+    cx, cy, r = -6, -58, 196
+    ring = ellipse_pts(cx, cy, r, r, n=60)
+    out.append(ink(np.vstack([ring, ring[:2]]), w=11, col=C.GOLD_D, op=0.9, seed=pen.s(), taper=(0.01, 0.01), press=0.05,
+                   wob=0.3))
+    out.append(ink(np.vstack([ring, ring[:2]]), w=6, col=C.GOLD_L, seed=pen.s(), taper=(0.01, 0.01), press=0.05, wob=0.3))
+    for k in range(36):
+        a = k / 36 * 2 * math.pi
+        p0 = (cx + math.cos(a) * (r + 10), cy + math.sin(a) * (r + 10))
+        p1 = (cx + math.cos(a) * (r + 26), cy + math.sin(a) * (r + 26))
+        out.append(ink([p0, p1], w=5 if k % 2 == 0 else 3, col=C.GOLD, seed=pen.s(), taper=(0.1, 0.8), press=0.2))
+    return "".join(out)
+
+
+def head(expr="calm", crown_on=True, halo_on=True):
     E = EXPR[expr]
     pen = Pen("rama.head")
     drop = E["drop"]
     face = _w(np.array(FACE, float), drop)
-    out = [hair_back()]
+    out = [halo()] if halo_on else []
+    out.append(hair_back())
 
-    # ---- neck
-    neck = np.array([(-44, 110), (46, 128), (56, 240), (-50, 244)], float)
+    # ---- neck: long and smooth
+    neck = np.array([(-32, 104), (32, 118), (42, 240), (-38, 244)], float)
     neck[:2] = _w(neck[:2], drop * 0.6)
     out.append(blob(neck, SK, seed=pen.s()))
-    out.append(clipped(neck, [path_el(np.array([(-80, 100), (90, 100), (90, 176 + drop * 0.5), (-80, 168 + drop * 0.5)]), SK_D),
-                              path_el(halfplane(104, (-26, 150)), SK_D)]))
-    out.append(ink([(-40, 128 + drop * 0.4), (-46, 244)], w=3.6, seed=pen.s()))
-    out.append(ink([(50, 140 + drop * 0.6), (56, 240)], w=3.8, seed=pen.s()))
-    out.append(fine([(10, 196 + drop * 0.3), (22, 204 + drop * 0.3), (16, 214 + drop * 0.3)], w=2, seed=pen.s()))
+    out.append(clipped(neck, [path_el(np.array([(-80, 100), (90, 100), (90, 166 + drop * 0.5), (-80, 160 + drop * 0.5)]), SK_D),
+                              path_el(halfplane(104, (-22, 150)), SK_D)]))
+    out.append(ink([(-30, 122 + drop * 0.4), (-38, 244)], w=3.6, seed=pen.s()))
+    out.append(ink([(34, 130 + drop * 0.6), (42, 240)], w=3.8, seed=pen.s()))
 
-    # ---- face mass
-    out.append(blob(face, SK, jit=0.9, seed=pen.s()))
-    shade = [path_el(halfplane(112, (6, -120)), SK_D)]
-    shade.append(blob(_w(np.array([(-30, 112), (10, 136), (60, 150), (90, 140), (70, 162), (0, 166), (-40, 140)]), drop),
-                      SK_D, op=0.9, seed=pen.s()))
-    shade.append(blob(np.array([(10, -28), (62, -32), (60, -16), (14, -14)]), SK_D, op=0.35, seed=pen.s()))
-    shade.append(blob(np.array([(60, -110), (92, -96), (100, -56), (82, -60), (66, -90)]), SK_L, seed=pen.s()))
-    shade.append(blob(np.array([(78, 22), (98, 18), (104, 46), (90, 56)]), SK_L, seed=pen.s()))
-    shade.append(blob(_w(np.array([(72, 122), (94, 116), (96, 134), (80, 140)]), drop), SK_L, seed=pen.s()))
+    # ---- face mass: clean, no stubble, no folds
+    out.append(blob(face, SK, jit=0.6, seed=pen.s()))
+    shade = [path_el(halfplane(112, (-4, -120)), SK_D)]
+    shade.append(blob(_w(np.array([(-20, 104), (20, 124), (60, 132), (86, 120), (70, 142), (0, 148), (-30, 126)]), drop),
+                      SK_D, op=0.8, seed=pen.s()))
+    shade.append(blob(np.array([(58, -112), (92, -96), (100, -56), (82, -60), (66, -90)]), SK_L, seed=pen.s()))
+    shade.append(blob(ellipse_pts(52, 38, 16, 8, n=12, rot=-0.35), SK_L, op=0.45, seed=pen.s()))
+    shade.append(blob(_w(np.array([(72, 106), (92, 100), (92, 116), (78, 122)]), drop), SK_L, seed=pen.s()))
     out.append(clipped(face, shade))
-    out.append(outline(face, w=4.4, seed=pen.s(), breaks=4))
+    out.append(outline(face, w=4.0, seed=pen.s(), breaks=4))
 
-    # ---- ear + makara earring
-    ear = np.array([(-34, -20), (-56, -26), (-72, -8), (-74, 26), (-64, 52), (-44, 60), (-32, 50)], float)
+    # ---- ear + gold drop with a pearl
+    ear = np.array([(-34, -16), (-54, -22), (-68, -6), (-70, 24), (-60, 48), (-42, 54), (-32, 44)], float)
     out.append(blob(ear, SK, seed=pen.s()))
-    out.append(blob(np.array([(-44, -10), (-62, -8), (-64, 22), (-56, 42), (-44, 44), (-40, 14)]), SK_D, seed=pen.s()))
-    out.append(outline(ear, w=3.8, seed=pen.s(), closed=False, breaks=2))
-    out.append(fine([(-50, -4), (-60, 10), (-56, 30), (-46, 36)], w=2.2, seed=pen.s()))
-    ring = ellipse_pts(-48, 72, 9, 10, n=12)
-    out.append(ink(np.vstack([ring, ring[:2]]), w=4, col=C.GOLD, seed=pen.s(), taper=(0.05, 0.05)))
-    pend = np.array([(-48, 82), (-40, 98), (-48, 112), (-56, 98)], float)
-    out.append(shape(pend, C.GOLD, w=2.4, seed=pen.s(), breaks=1))
-    out.append(sparkle(-44, 96, r=7, seed=pen.s()))
+    out.append(blob(np.array([(-44, -6), (-60, -4), (-60, 22), (-52, 38), (-42, 40), (-38, 12)]), SK_D, seed=pen.s()))
+    out.append(outline(ear, w=3.6, seed=pen.s(), closed=False, breaks=2))
+    out.append(fine([(-48, 0), (-56, 12), (-52, 28)], w=2.0, seed=pen.s()))
+    out.append(ink([(-46, 56), (-46, 72)], w=3.4, col=C.GOLD, seed=pen.s()))
+    out.append(shape(ellipse_pts(-46, 76, 6, 5, n=10), C.GOLD, w=2.2, seed=pen.s(), breaks=1))
+    out.append(shape(ellipse_pts(-46, 90, 7, 8, n=10), C.LILAC_L, w=2.2, seed=pen.s(), breaks=1))
+    out.append(sparkle(-42, 86, r=6, seed=pen.s()))
 
-    # ---- brows: long, arched, elegant
+    # ---- brows: fine, long, gently arched (no hair ticks)
     bl, br = E["brows"]
-    near_b = [(4, -30 - bl * 0.7), (34, -44 - bl), (66, -38 - bl * 0.8)]
-    far_b = [(86, -40 - br * 0.8), (102, -46 - br), (114, -40 - br * 0.7)]
-    if E.get("stern"):
-        near_b = [(4, -44), (34, -42), (66, -26)]
-        far_b = [(84, -28), (100, -40), (114, -42)]
-    out.append(brow(near_b, w=6.0, seed=pen.s()))
-    out.append(brow(far_b, w=4.8, seed=pen.s()))
+    near_b = [(6, -32 - bl * 0.6), (36, -46 - bl), (72, -40 - bl * 0.8)]
+    far_b = [(86, -42 - br * 0.8), (98, -46 - br), (108, -40 - br * 0.6)]
+    out.append(brow(near_b, w=4.4, seed=pen.s(), hairs=False))
+    out.append(brow(far_b, w=3.4, seed=pen.s(), hairs=False))
 
-    # ---- eyes: long lotus almonds, hooded
+    # ---- eyes: large lotus almonds, calm, no bags
     look = E["look"]
     lid = E.get("lid")
-    out.append(eye(36, -6, 15.0, mood=E["eyes"], look=look, side=-1, seed=pen.s(), skin=SK, skin_d=SK_D, bags=1,
-                   squash=0.6, lash=5.6, lid=lid))
-    out.append(eye(104, -8, 10.0, mood=E["eyes"], look=look, side=1, seed=pen.s(), skin=SK, skin_d=SK_D, bags=1,
-                   squash=0.6, lash=4.6, lid=lid))
+    out.append(eye(42, -8, 21.0, mood=E["eyes"], look=look, side=-1, seed=pen.s(), skin=SK, skin_d=SK_D, bags=0,
+                   squash=0.6, lash=5.4, lid=lid))
+    out.append(eye(97, -10, 11.5, mood=E["eyes"], look=look, side=1, seed=pen.s(), skin=SK, skin_d=SK_D, bags=0,
+                   squash=0.6, lash=4.2, lid=lid))
 
     # ---- tilak (Vaishnava namam): pale U with a crimson centre line
-    out.append(ink([(62, -100), (66, -74), (72, -54)], w=5.0, col=C.LILAC_L, seed=pen.s(), taper=(0.05, 0.5)))
-    out.append(ink([(86, -100), (82, -74), (76, -54)], w=5.0, col=C.LILAC_L, seed=pen.s(), taper=(0.05, 0.5)))
-    out.append(ink([(74, -100), (74, -74), (74, -58)], w=4.2, col=C.RED, seed=pen.s(), taper=(0.05, 0.6)))
+    out.append(ink([(60, -104), (63, -80), (70, -60)], w=4.6, col=C.LILAC_L, seed=pen.s(), taper=(0.05, 0.5)))
+    out.append(ink([(84, -104), (81, -80), (74, -60)], w=4.6, col=C.LILAC_L, seed=pen.s(), taper=(0.05, 0.5)))
+    out.append(ink([(72, -104), (72, -80), (72, -64)], w=4.0, col=C.RED, seed=pen.s(), taper=(0.05, 0.6)))
 
-    # ---- nose: long and straight, pointing screen-right
-    nose = np.array([(84, -14), (94, 10), (108, 30), (124, 46), (132, 56), (128, 66), (116, 68), (106, 66),
-                     (96, 70), (88, 60), (84, 30)], float)
-    out.append(blob(nose, SK, seed=pen.s()))
-    out.append(clipped(nose, [blob(np.array([(90, 40), (108, 50), (110, 70), (92, 76), (84, 56)]), SK_D, seed=pen.s()),
-                              blob(np.array([(92, -2), (100, 14), (116, 32), (126, 46), (118, 44), (100, 24)]), SK_L,
-                                   seed=pen.s())]))
-    out.append(ink([(86, -10), (96, 12), (110, 32), (126, 47), (134, 57), (129, 66), (118, 68)], w=4.2, seed=pen.s(),
-                   taper=(0.35, 0.2)))
-    out.append(ink([(108, 66), (98, 72), (90, 64), (90, 54)], w=3.6, seed=pen.s(), taper=(0.2, 0.45)))
-    out.append(path_el(ellipse_pts(114, 63, 4.5, 2.2, n=8, rot=-0.2), INK))
+    # ---- nose: short and straight, one shade plane and a nostril
+    out.append(clipped(face, [blob(np.array([(96, 34), (108, 46), (104, 54), (96, 52)]), SK_D, op=0.6, seed=pen.s())]))
+    out.append(fine([(92, -4), (96, 18), (98, 34)], w=1.8, seed=pen.s()))
+    out.append(ink([(96, 50), (102, 55), (108, 52)], w=2.6, seed=pen.s(), taper=(0.3, 0.3)))
+    out.append(path_el(ellipse_pts(103, 50, 3.4, 1.8, n=8, rot=-0.2), INK))
 
-    # ---- cheek and jaw marks
-    out.append(fine(_w(np.array([(84, 74), (76, 90), (74, 104)]), drop), w=2.0, seed=pen.s()))
-    out.append(ticks([(20, 40), (40, 50), (0, 30), (56, 30)], length=5, angle=70, seed=pen.s()))
-    out.append(fine(_w(np.array([(-20, 110), (14, 132), (50, 142)]), drop), w=1.8, seed=pen.s()))
-
-    # ---- mouth
+    # ---- mouth: small crimson bow lips
     m = E["mouth"]
     if m in ("calm", "firm", "smile"):
-        if m == "calm":
-            line = [(66, 92), (80, 95), (96, 94), (108, 89)]
-        elif m == "firm":
-            line = [(68, 95), (82, 96), (98, 95), (108, 93)]
-        else:
-            line = [(60, 86), (76, 95), (96, 95), (110, 86)]
-        out.append(ink(line, w=4.2, seed=pen.s(), taper=(0.25, 0.25)))
-        # full lower lip as a soft lit shape and a fine stroke
-        lip = np.array([(76, 102), (86, 105), (94, 102), (91, 108), (80, 109)], float)
-        out.append(blob(lip, C.RED, op=0.5, seed=pen.s()))
-        out.append(fine([(76, 110), (86, 114), (96, 110)], w=1.8, seed=pen.s()))
-        out.append(fine([(82, 84), (88, 80), (96, 83)], w=1.8, seed=pen.s()))
+        lift = {"calm": 2, "firm": 0, "smile": 6}[m]
+        upper = np.array([(78, 84 - lift * 0.4), (86, 80), (92, 83), (97, 80), (104, 84), (96, 87), (85, 87)], float)
+        lower = np.array([(80, 88), (102, 87), (98, 95), (89, 98), (82, 95)], float)
+        out.append(blob(upper, C.RED, seed=pen.s()))
+        out.append(blob(lower, C.RED, seed=pen.s()))
+        out.append(blob(np.array([(86, 90), (96, 90), (94, 93), (88, 94)]), C.SAFFRON_L, op=0.7, seed=pen.s()))
+        out.append(ink([(76, 85 - lift), (84, 87), (92, 88), (104, 86)], w=2.8, seed=pen.s(), taper=(0.3, 0.3)))
+        out.append(fine([(84, 100), (90, 102), (96, 100)], w=1.6, seed=pen.s()))
         if m == "smile":
-            out.append(fine([(56, 80), (54, 90), (58, 98)], w=2.0, seed=pen.s()))
-            out.append(ticks([(112, 84)], length=6, angle=-60, seed=pen.s(), fine_ink=False, w=2.2))
+            out.append(fine([(72, 78), (70, 86), (73, 92)], w=1.8, seed=pen.s()))
     else:
         if m == "speak":
-            up = [(64, 92), (80, 88), (98, 88), (110, 90)]
-            lo = [(66, 96), (80, 112), (98, 112), (108, 96)]
-            tu, tl = 6, 5
+            up = [(76, 86), (86, 83), (96, 83), (104, 86)]
+            lo = [(77, 89), (86, 100), (96, 100), (103, 89)]
+            tu, tl = 5, 4
         else:  # "o"
-            up = [(76, 92), (86, 88), (98, 89), (104, 93)]
-            lo = [(76, 96), (86, 110), (98, 110), (104, 96)]
-            tu, tl = 4, 3
+            up = [(82, 86), (89, 82), (96, 83), (101, 87)]
+            lo = [(82, 90), (89, 102), (96, 102), (101, 90)]
+            tu, tl = 3, 2
         up = _w(np.array(up, float), drop)
         lo = _w(np.array(lo, float), drop)
-        out.append(open_mouth(up, lo, seed=pen.s(), teeth_up=tu, teeth_low=tl, gums=False, w=4.0, lip_col=SK_D, skin=SK))
+        out.append(open_mouth(up, lo, seed=pen.s(), teeth_up=tu, teeth_low=tl, gums=False, w=3.0, lip_col=C.RED, skin=SK))
 
     if crown_on:
         out.append(jata())
     return "".join(out)
 
 
-BOX = (-180, -270, 170, 270)
+BOX = (-240, -290, 230, 270)
