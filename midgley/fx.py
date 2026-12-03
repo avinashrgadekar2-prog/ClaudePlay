@@ -155,7 +155,7 @@ def zoom_whip(img, amount):
     base = img.convert("RGB")
     w, h = base.size
     acc = np.zeros((h, w, 3), np.float32)
-    n = 8
+    n = max(8, int(6 + amount * 42))  # enough copies that the smear reads as one streak, not stepped rings
     for i in range(n):
         s = 1 + amount * 0.35 * i / (n - 1)
         im = base.resize((int(w * s), int(h * s)), Image.BILINEAR)
