@@ -1,0 +1,8 @@
+{
+  "name": "html-anime-harness",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node compile.test.mjs"
+  }
+}

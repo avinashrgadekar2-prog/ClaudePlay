@@ -3,3 +3,7 @@
 .reanimate/
 # video-mode output at max quality is too large for git (see .claude/skills/reanimate/references/video.md)
 destroyer-video/
+# html-anime films: HyperFrames preview cache and renders
+.hyperframes/
+films/*/renders/
+films/**/*.mp4
