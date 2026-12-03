@@ -11,55 +11,51 @@ from PIL import Image, ImageDraw, ImageFont
 import engine as E
 import shots as X
 
-TRANS = 0.2   # match-cut zoom length, inside the outgoing shot's file
+TRANS = 8 / 30   # dissolve length, inside the outgoing shot's file
+SETTLE = 0.35    # how long the incoming camera takes to reach its own framing
+
+# Match points (world coords of each shot): the outgoing camera pushes toward a_anchor; the incoming shot opens
+# framed on b_anchor at b_start zoom and carries the same motion on into its own framing.
+MATCH = {
+    0: dict(a_anchor=(1200, 834), zf=1.22, b_anchor=(1156, 1342), b_start=0.88),     # Ravana's face -> Rama's face
+    1: dict(a_anchor=(1704, 1496), zf=1.16, b_anchor=(1200, 1560), b_start=0.9),    # arrowhead -> Ravana's face
+    2: dict(a_anchor=(1226, 1740), zf=1.6, b_anchor=(1200, 1204), b_start=0.86),   # chest plate -> same plate
+    3: dict(a_anchor=(1200, 1204), zf=0.86, b_anchor=(1300, 1144), b_start=1.14),   # pull out from the plate
+}
 
 
-def enter_factor(i, t):
-    """Incoming shot starts zoomed and settles: push-in continues (0.75 -> 1) or pull-out continues (1.35 -> 1)."""
-    if i == 0 or t >= TRANS:
-        return 1.0
-    start = 0.75 if X.SHOTS[i].enter == "push" else 1.35
-    return start + (1 - start) * E.ease(t / TRANS)
-
-
-def raw(i, t, zf=1.0):
-    bg, fg, cam, ref, blur, post = X.SHOTS[i].fn(t)
+def raw(i, t):
+    bg, fg, cam, ref, blur, post = X.SHOTS[i].fn(max(t, -TRANS))
     x, y, z, r = cam
-    z *= enter_factor(i, t) * zf
+    sh = X.SHOTS[i]
+    # outgoing: in the last TRANS seconds push (or pull) toward the match point, ease-in so velocity is continuous
+    if i in MATCH and t > sh.dur - TRANS:
+        m = MATCH[i]
+        u = E.ease((t - (sh.dur - TRANS)) / TRANS)
+        z *= 1 + (m["zf"] - 1) * u
+        x += (m["a_anchor"][0] - x) * 0.6 * u
+        y += (m["a_anchor"][1] - y) * 0.6 * u
+    # incoming: opens on the match point and settles into its own framing
+    if i - 1 in MATCH and t < SETTLE:
+        m = MATCH[i - 1]
+        e = E.ease((t + TRANS) / (TRANS + SETTLE))
+        z *= m["b_start"] + (1 - m["b_start"]) * e
+        x = m["b_anchor"][0] + (x - m["b_anchor"][0]) * e
+        y = m["b_anchor"][1] + (y - m["b_anchor"][1]) * e
     img = E.compose(bg, fg, (x, y, z, r), ref, blur)
     if post:
         img = post(img)
     return img
 
 
-def zoom_blur(img, amt):
-    """Cheap radial zoom blur for the match-cut whips."""
-    if amt <= 0.01:
-        return img
-    a = np.asarray(img).astype(np.float32)
-    acc = a.copy()
-    n = 5
-    for k in range(1, n):
-        s = 1 + amt * 0.06 * k
-        w, h = int(E.W * s), int(E.H * s)
-        im = img.resize((w, h), Image.BILINEAR).crop(((w - E.W) // 2, (h - E.H) // 2, (w - E.W) // 2 + E.W,
-                                                     (h - E.H) // 2 + E.H))
-        acc += np.asarray(im).astype(np.float32)
-    return Image.fromarray((acc / n).clip(0, 255).astype(np.uint8))
-
-
 def frame(i, t):
-    """Finished frame of shot i at local time t, including the outgoing whip in its last TRANS seconds."""
+    """Finished frame of shot i at local time t; its last TRANS seconds dissolve into the next shot,
+    whose clock is already running (negative local time), so nothing freezes."""
     sh = X.SHOTS[i]
     tail = sh.dur - t
-    if i + 1 < len(X.SHOTS) and tail < TRANS:
-        u = 1 - tail / TRANS
-        nxt = X.SHOTS[i + 1]
-        zf = 1 + 0.5 * E.ease(u) if nxt.enter == "push" else 1 - 0.3 * E.ease(u)
-        a = raw(i, t, zf)
-        b = raw(i + 1, 0.0)
-        img = Image.blend(a, b, E.ease(u))
-        img = zoom_blur(img, math.sin(math.pi * u) * 1.5)
+    if i + 1 < len(X.SHOTS) and tail <= TRANS:
+        u = E.ease(1 - tail / TRANS)
+        img = Image.blend(raw(i, t), raw(i + 1, t - sh.dur), u)
     else:
         img = raw(i, t)
     gt = X.STARTS[i] + t

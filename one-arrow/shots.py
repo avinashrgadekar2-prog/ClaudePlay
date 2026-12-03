@@ -254,18 +254,21 @@ def shot2(t):
     stream = 0.6 + 0.4 * math.sin(t * 3)
     breathe = math.sin(t * 2.2) * 3
     glint = 1.0 if (t * 8) % 2 < 1.4 else 0.0
-    fig, grip_w, wb = drawn(sc, rama_fig, expr, af, ab, hb, head_rot, stream, 0.5 + 0.5 * math.sin(t * 2.6),
+    root = (1150, 2350)
+    face = (1156, 1342)
+    tip = (1704, 1496)
+    # camera: close on the face -> pull back to show the draw and both hands -> punch in on the arrowhead
+    pb = ease((t - 0.35) / 0.6)
+    p = snap(t - 1.1) if t >= 1.1 else 0.0
+    z = 2.0 + (1.05 - 2.0) * pb + 0.04 * max(0, t - 0.95) + 0.45 * p
+    cx = face[0] + (1330 - face[0]) * pb + (1520 - 1330) * min(1, p)
+    cy = face[1] + (1560 - face[1]) * pb + (1500 - 1560) * min(1, p)
+    lw = q(sc * z, 0.1)
+    fig, grip_w, wb = drawn(lw, rama_fig, expr, af, ab, hb, head_rot, stream, 0.5 + 0.5 * math.sin(t * 2.6),
                             q(breathe, 1), nock, nock, glint)
     lx = drawn(1.0, lak_fig, pick(t, [(0, "neutral"), (0.9, "shock"), (1.6, "neutral")]))
-    root = (1150, 2350)
     chars = at(fig, root[0], root[1], sc)
     bg = E.set_items("night", t + 2.2) + [("mid", at(lx, 1800, 2150, 0.85))]
-    # punch-in on the arrowhead at "one arrow"
-    tip = (root[0] + (grip_w[0] + 60) * sc, root[1] + grip_w[1] * sc)
-    p = snap(t - 1.1) if t >= 1.1 else 0.0
-    z = 1.0 + 0.04 * t + 0.24 * p
-    cx = 1320 + 20 * t + 70 * min(1, p)
-    cy = 1540 + (tip[1] - 1540) * min(1, p) * 0.5
     cam = (cx, cy, z, -0.6 + 0.3 * math.sin(t * 1.3))
     return bg, [("chars", chars)], cam, ref, 9, None
 
@@ -306,7 +309,7 @@ def shot4(t):
     hit = t >= IMPACT
     crack = ease((t - IMPACT) / 0.25) if hit else 0.0
     jolt = 22 * (snap(t - IMPACT) - 1 + 1) * math.exp(-5 * (t - IMPACT)) if hit else 0
-    body = drawn(sc, ravana_fig, crack=crack, heads=False, af=(-118, -48), ab=(122, 46))
+    body = drawn(sc, ravana_fig, "shock", "shock", (-118, -48), (122, 46), -16, -8, None, crack)
     bx = 1200 + jolt
     chars = at(body, bx, 2380, sc)
     plate = (bx, 2380 - 560 * sc)
