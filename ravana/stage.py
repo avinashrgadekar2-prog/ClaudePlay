@@ -92,20 +92,22 @@ def rama(can, M, expr="calm", near="draw", far="bow_out", hnear="hook", hfar="gr
 
 
 # ------------------------------------------------------------------ Ravana
-RAVANA_HEAD = 1.0
+RAVANA_HEAD = 1.12
 
 
-def ravana(can, M, expr="sneer", back_exprs=None, far="sword_up", near="fist_hip", hfar="grip", hnear="fist", legs=True,
-           main=True, main_off=None, grow=1.0, stump=False, head_rot=0.0, breathe=0.0, far_rot=0.0, near_rot=0.0,
-           render=True, sword_on=True, back_on=True, back_rot=None):
-    """main_off: extra matrix for the main head in neck space (for the head flying off). grow: 0..1+ scale of a
-    head growing out of the stump. back_rot: per-head extra tilt list (for the bob)."""
+def ravana(can, M, expr="sneer", back_exprs=None, far="sword_down", near="hip_near", hfar="grip", hnear="fist",
+           legs=True, main=True, main_off=None, grow=1.0, stump=False, head_rot=0.0, breathe=0.0, far_rot=0.0,
+           near_rot=0.0, render=True, sword_on=True, back_on=True, back_rot=None):
+    """Front-on Ravana. main_off: extra matrix for the main head in neck space (for the head flying off).
+    grow: 0..1+ scale of a head growing out of the stump. back_rot: per-side-head extra tilt list (for the bob).
+    back_exprs: expressions of the nine side heads (outermost-left first, as in VB.SIDE_HEADS)."""
     by = -6 * breathe
     torso = part(f"ravana.torso.{legs}", lambda l=legs: VB.torso(legs=l), VB.TORSO_BOX if legs else VB.TORSO_BOX_NOLEGS)
 
     def arm_parts(pose, near_, hk, sh, rot):
         a = part(f"ravana.arm.{pose}.{near_}", lambda p=pose, n=near_: VB.arm(p, n), VB.ARM_BOX)
-        h = part(f"ravana.hand.{hk}.{near_}", lambda k=hk, n=near_: VB.hand_part(k, lit=n), (-160, -50, 160, 260))
+        h = part(f"ravana.hand.{hk}.{near_}", lambda k=hk, n=near_: VB.hand_part(k, lit=n, flip=not n),
+                 (-160, -50, 160, 260))
         Ma = chain(M, T(sh[0], sh[1] + by), R(rot))
         wx, wy, wa = VB.arm_wrist(pose)
         Mh = chain(Ma, T(wx, wy), R(wa))
@@ -115,37 +117,39 @@ def ravana(can, M, expr="sneer", back_exprs=None, far="sword_up", near="fist_hip
     na = arm_parts(near, True, hnear, VB.SH_NEAR, near_rot)
     Mneck = chain(M, T(0, -4 + by), R(head_rot), S(RAVANA_HEAD))
     Mhead = chain(Mneck, main_off if main_off is not None else np.eye(3), S(grow), T(-VH.NECK[0], -VH.NECK[1]))
-    Msword = chain(fa[3], T(0, 84 * 1.32), R(VB.SWORD_ROT.get(far, 90)))
-    mats = dict(head=Mhead, neck=Mneck, far_hand=fa[3], near_hand=na[3], heart=px(M, VB.HEART), sword=Msword)
+    Msword = chain(fa[3], T(0, 84 * 1.32), R(VB.SWORD_ROT.get(far, 90)), S(-1, 1))
+    mats = dict(head=Mhead, neck=Mneck, far_hand=fa[3], near_hand=na[3], heart=px(M, VB.HEART), sword=Msword,
+                side=[chain(M, T(x, ny + by), S(s), T(-VH.NECK[0], -VH.NECK[1])) for (x, ny, s, t) in VB.side_heads()])
     if not render:
         return mats
-    back_exprs = back_exprs or ["sneer", "grin", "sneer", "roar", "grin", "sneer", "laugh", "sneer", "grin"]
+    back_exprs = back_exprs or ["sneer", "grin", "roar", "sneer", "laugh", "grin", "sneer", "roar", "grin"]
     if back_on:
-        for i, (nx, ny, tilt, sc) in enumerate(VB.BACK_HEADS):
+        for i, (x, ny, sc, turn) in enumerate(VB.side_heads()):
             e = back_exprs[i % len(back_exprs)]
-            bh = part(f"ravana.back.{e}", lambda e=e: VH.head(e, back=True), VH.BOX)
+            bh = part(f"ravana.side.{e}.{turn:+.2f}", lambda e=e, t=turn: VH.head(e, turn=t, side=True), VH.BOX)
             extra = back_rot[i] if back_rot is not None else 0.0
-            place(can, bh, chain(M, T(nx, ny + by), R(tilt + extra), S(sc), T(-VH.NECK[0], -VH.NECK[1])))
-        place(can, part("ravana.cape", VB.cape, VB.CAPE_BOX), chain(M, T(0, by * 0.5)))
-    place(can, fa[0], fa[2])
-    if sword_on and hfar == "grip":
-        sw = part("prop.sword", VB.sword, VB.SWORD_BOX)
-        place(can, sw, Msword)
-    place(can, fa[1], fa[3])
-    place(can, torso, chain(M, T(0, by)))
+            place(can, bh, chain(M, T(x, ny + by), R(extra), S(sc), T(-VH.NECK[0], -VH.NECK[1])))
     if stump or not main or grow < 0.999:
         st = part("ravana.stump", VH.stump, VH.BOX)
         place(can, st, chain(Mneck, T(-VH.NECK[0], -VH.NECK[1])))
+    place(can, torso, chain(M, T(0, by)))
+    if sword_on and hfar == "grip":
+        sw = part("prop.sword", VB.sword, VB.SWORD_BOX)
+        place(can, sw, Msword)
+    for (a, h, Ma, Mh), sgn in ((fa, -1), (na, 1)):
+        place(can, a, Ma)
+        place(can, h, Mh)
+        ep = part(f"ravana.epaulette.{sgn}", lambda g=sgn: VB.epaulette(g), VB.EPAULETTE_BOX)
+        place(can, ep, chain(M, T(VB.SH_FAR[0] if sgn < 0 else VB.SH_NEAR[0], VB.SH_NEAR[1] - 10 + by)))
     if main and grow > 0.02:
         hd = part(f"ravana.head.{expr}", lambda e=expr: VH.head(e), VH.BOX)
         place(can, hd, Mhead)
-    place(can, na[0], na[2])
-    place(can, na[1], na[3])
     return mats
 
 
-def ravana_head_only(can, M, expr="sneer", back=False):
-    hd = part(f"ravana.{'back' if back else 'head'}.{expr}", lambda e=expr, b=back: VH.head(e, back=b), VH.BOX)
+def ravana_head_only(can, M, expr="sneer", side=False, turn=0.0):
+    hd = part(f"ravana.{'side' if side else 'head'}.{expr}.{turn:+.2f}" if side else f"ravana.head.{expr}",
+              lambda e=expr, s=side, t=turn: VH.head(e, turn=t, side=s), VH.BOX)
     place(can, hd, chain(M, T(-VH.NECK[0], -VH.NECK[1])))
 
 

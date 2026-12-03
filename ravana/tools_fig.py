@@ -11,7 +11,7 @@ if which == "rama":
     ST.rama(can, chain(T(330, 520), S(0.62)), expr="aim")
     ST.rama(can, chain(T(1080, 520), S(0.62)), expr="calm", near="release", hnear="splay", draw=0.0)
 elif which == "ravana":
-    ST.ravana(can, chain(T(760, 600), S(0.6)), expr="sneer")
+    ST.ravana(can, chain(T(800, 560), S(0.5)), expr="sneer")
 elif which == "matali":
     ST.matali(can, chain(T(500, 600), S(0.7)), expr="neutral")
     ST.matali(can, chain(T(1100, 600), S(0.7)), expr="shout", near="point_chest", hnear="point")

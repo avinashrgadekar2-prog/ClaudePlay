@@ -43,15 +43,15 @@ def rama_back():
     """rear of Indra's chariot: the banner pole and the back panel (drawn behind Rama)"""
     pen = Pen("chariot.rama.back")
     out = []
-    out.append(ink([(-250, 20), (-262, -1150)], w=12, col=C.GOLD_D, seed=pen.s(), taper=(0.02, 0.02), press=0.1))
-    out.append(ink([(-250, 20), (-262, -1150)], w=4, seed=pen.s(), taper=(0.02, 0.02)))
-    out.append(shape(ellipse_pts(-262, -1160, 18, 18, n=10), C.GOLD, w=3, seed=pen.s(), breaks=1))
+    out.append(ink([(-250, 20), (-266, -1500)], w=12, col=C.GOLD_D, seed=pen.s(), taper=(0.02, 0.02), press=0.1))
+    out.append(ink([(-250, 20), (-266, -1500)], w=4, seed=pen.s(), taper=(0.02, 0.02)))
+    out.append(shape(ellipse_pts(-266, -1510, 18, 18, n=10), C.GOLD, w=3, seed=pen.s(), breaks=1))
     back = np.array([(-280, 0), (-240, -300), (-180, -340), (-180, 0)], float)
     out.append(shape(back, C.GOLD_D, w=4, seed=pen.s(), smooth=False))
     return "".join(out)
 
 
-RAMA_BACK_BOX = (-320, -1200, -120, 60)
+RAMA_BACK_BOX = (-320, -1550, -120, 60)
 
 
 def rama_banner(phase=0.0):
@@ -123,7 +123,7 @@ def rama_front():
 
 RAMA_FRONT_BOX = (-340, -420, 920, 80)
 RAMA_WHEEL = (-40, 150)
-RAMA_POLE = (-262, -1150)
+RAMA_POLE = (-266, -1500)
 
 
 def ravana_car():

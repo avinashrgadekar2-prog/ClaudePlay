@@ -1,6 +1,6 @@
 """Rama (invented design in the old-cartoon style; heroic, never comic).
-Silhouette: tall V-shaped build, a very tall stepped gold crown, long curls to the shoulders,
-long half-lidded lotus eyes, teal skin (the colour of young durva grass), Vaishnava tilak.
+Silhouette: tall V-shaped build, matted hair tied in a topknot (he is in exile), long hair to the shoulders,
+long half-lidded lotus eyes, blue skin, crimson lips, Vaishnava tilak.
 Faces screen-right in 3/4. Light comes from the upper right, so the back of the head is in shade.
 
 Head local coords: units, y down; neck pivot at NECK.
@@ -98,6 +98,37 @@ def dash_beads(pts, pen):
     return "".join(out)
 
 
+def jata(pen=None):
+    """matted hair gathered into a topknot (he is in exile): a dark cap over the skull, a coiled bun bound with gold"""
+    pen = pen or Pen("rama.jata")
+    out = []
+    cap = np.array([(-112, -30), (-116, -96), (-84, -138), (-24, -156), (40, -150), (84, -126), (104, -98), (84, -100),
+                    (52, -110), (14, -106), (-16, -92), (-38, -64), (-52, -26), (-70, -6), (-92, -8)], float)
+    out.append(barbed(cap, INK, seed=pen.s(), barbs=10, length=5, edge=(0.42, 0.62)))
+    for k, off in enumerate((-18, -4, 10)):
+        out.append(ink([(-96, -70 + off), (-60, -128 + off * 0.6), (0, -146 + off * 0.5), (60, -132 + off * 0.4)], w=2.2,
+                       col=C.INDIGO, op=0.95, seed=pen.s(), taper=(0.4, 0.5)))
+    # bun: coiled, on the crown of the head toward the back
+    bx, by = -22, -196
+    bun = ellipse_pts(bx, by, 58, 50, n=20)
+    out.append(path_el(bun, INK))
+    for k in range(4):
+        r = 46 - k * 10
+        out.append(ink(ellipse_pts(bx + 4, by + 2, r, r * 0.8, n=16, a0=0.6 + k * 0.9, sweep=3.6), w=2.2, col=C.INDIGO,
+                       op=0.95, seed=pen.s(), taper=(0.3, 0.5)))
+    # gold binding round the base of the bun, with beads
+    band = np.array([(-78, -160), (-40, -150), (10, -150), (40, -160), (44, -142), (10, -130), (-40, -130), (-80, -142)],
+                    float)
+    out.append(shape(band, C.GOLD, w=3, seed=pen.s(), breaks=2))
+    out.append(clipped(band, [path_el(halfplane(100, (-20, -170)), C.GOLD_D)]))
+    for k in range(6):
+        x = -66 + k * 20
+        out.append(path_el(ellipse_pts(x, -141 - (0 if k % 2 else 2), 4.5, 4.5, n=7), C.GOLD_L))
+        out.append(path_el(ellipse_pts(x + 1, -140, 1.6, 1.6, n=5), INK, 0.8))
+    out.append(sparkle(26, -148, r=9, seed=pen.s()))
+    return "".join(out)
+
+
 def hair_back(pen=None):
     """long curls behind the head, falling to the shoulders"""
     pen = pen or Pen("rama.hair")
@@ -154,17 +185,11 @@ def head(expr="calm", crown_on=True):
     out.append(blob(np.array([(-44, -10), (-62, -8), (-64, 22), (-56, 42), (-44, 44), (-40, 14)]), SK_D, seed=pen.s()))
     out.append(outline(ear, w=3.8, seed=pen.s(), closed=False, breaks=2))
     out.append(fine([(-50, -4), (-60, 10), (-56, 30), (-46, 36)], w=2.2, seed=pen.s()))
-    fish = np.array([(-52, 64), (-36, 80), (-30, 104), (-42, 126), (-50, 140), (-60, 126), (-66, 104), (-62, 80)], float)
-    out.append(shape(fish, C.GOLD, w=3, seed=pen.s(), breaks=2))
-    out.append(clipped(fish, [path_el(halfplane(100, (-48, 90)), C.GOLD_D)]))
-    out.append(path_el(ellipse_pts(-46, 92, 3.5, 3.5, n=6), INK))
-    out.append(fine([(-58, 112), (-46, 116), (-38, 112)], w=1.8, seed=pen.s()))
-    out.append(shape(np.array([(-50, 138), (-36, 154), (-50, 150), (-62, 156)]), C.GOLD, w=2.4, seed=pen.s(), breaks=1))
-    out.append(sparkle(-38, 96, r=8, seed=pen.s()))
-
-    # ---- hairline: a few curls on the temple under the crown band
-    out.append(barbed(np.array([(-96, -80), (-60, -96), (-20, -98), (-30, -84), (-56, -70), (-70, -40), (-84, -10),
-                                (-96, -30)], float), INK, seed=pen.s(), barbs=6, length=5, edge=(0.3, 0.9)))
+    ring = ellipse_pts(-48, 72, 9, 10, n=12)
+    out.append(ink(np.vstack([ring, ring[:2]]), w=4, col=C.GOLD, seed=pen.s(), taper=(0.05, 0.05)))
+    pend = np.array([(-48, 82), (-40, 98), (-48, 112), (-56, 98)], float)
+    out.append(shape(pend, C.GOLD, w=2.4, seed=pen.s(), breaks=1))
+    out.append(sparkle(-44, 96, r=7, seed=pen.s()))
 
     # ---- brows: long, arched, elegant
     bl, br = E["brows"]
@@ -217,9 +242,9 @@ def head(expr="calm", crown_on=True):
             line = [(60, 86), (76, 95), (96, 95), (110, 86)]
         out.append(ink(line, w=4.2, seed=pen.s(), taper=(0.25, 0.25)))
         # full lower lip as a soft lit shape and a fine stroke
-        lip = np.array([(72, 102), (88, 110), (102, 104), (96, 116), (80, 116)], float)
-        out.append(blob(lip, SK_L, op=0.8, seed=pen.s()))
-        out.append(fine([(74, 108), (88, 116), (102, 110)], w=2.0, seed=pen.s()))
+        lip = np.array([(76, 102), (86, 105), (94, 102), (91, 108), (80, 109)], float)
+        out.append(blob(lip, C.RED, op=0.5, seed=pen.s()))
+        out.append(fine([(76, 110), (86, 114), (96, 110)], w=1.8, seed=pen.s()))
         out.append(fine([(82, 84), (88, 80), (96, 83)], w=1.8, seed=pen.s()))
         if m == "smile":
             out.append(fine([(56, 80), (54, 90), (58, 98)], w=2.0, seed=pen.s()))
@@ -238,8 +263,8 @@ def head(expr="calm", crown_on=True):
         out.append(open_mouth(up, lo, seed=pen.s(), teeth_up=tu, teeth_low=tl, gums=False, w=4.0, lip_col=SK_D, skin=SK))
 
     if crown_on:
-        out.append(crown())
+        out.append(jata())
     return "".join(out)
 
 
-BOX = (-180, -420, 170, 270)
+BOX = (-180, -270, 170, 270)

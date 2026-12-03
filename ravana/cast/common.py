@@ -85,6 +85,33 @@ def limb(joints, w0, w1, skin3, name, near=True, armlet=0.28, bracelet=True, lig
     return "".join(out)
 
 
+def tube(joints, widths, fill, fill_d, name, folds=4):
+    """a cloth or limb tube along joints; widths sampled along its length (list). Shade on the left side."""
+    pen = Pen(name)
+    j = np.array(joints, float)
+    c = crspline(j, step=P(2))
+    s_, L = arclen(c)
+    n = normals(c)
+    wid = np.interp(s_, np.linspace(0, 1, len(widths)), widths)
+    left = c + n * (wid / 2)[:, None]
+    right = c - n * (wid / 2)[:, None]
+    poly = np.vstack([left, right[::-1]])
+    out = [blob(poly, fill, seed=pen.s(), jit=0.6)]
+    shade_side = 1 if n[len(n) // 2][0] < 0 else -1
+    sh = np.vstack([c + n * shade_side * (wid / 2 + 2)[:, None], (c + n * shade_side * (wid * 0.1)[:, None])[::-1]])
+    out.append(clipped(poly, [path_el(sh, fill_d)]))
+    out.append(outline(poly, w=4.0, seed=pen.s(), breaks=3))
+    for k in range(folds):
+        i = int(len(c) * (0.15 + 0.7 * k / max(1, folds - 1)))
+        p, nn = c[i], n[i]
+        t_ = c[min(len(c) - 1, i + 1)] - c[i]
+        t_ /= np.linalg.norm(t_) + 1e-9
+        hw = wid[i] / 2
+        out.append(fine([p + nn * hw * 0.8, p + nn * hw * 0.1 + t_ * hw * 0.35, p - nn * hw * 0.6 + t_ * hw * 0.1], w=2.0,
+                        seed=pen.s()))
+    return "".join(out)
+
+
 def wrist(joints, ext=8):
     """(x, y, angle) of the wrist in limb-local coords; angle so that hand +y follows the forearm."""
     j = np.array(joints, float)

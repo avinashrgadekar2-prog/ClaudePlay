@@ -5,9 +5,9 @@ import math
 import numpy as np
 
 from kit.ink import (INK, FINE, P, Pen, blob, clipped, crspline, ellipse_pts, fine, halfplane, ink, outline, path_el,
-                     shape, sparkle, ticks, dots, dash_row)
+                     shape, sparkle, ticks, dots, dash_row, normals, arclen)
 from kit import palette as C
-from cast.common import limb, wrist, hand_svg
+from cast.common import limb, wrist, hand_svg, tube
 
 SK_D, SK, SK_L = C.RAMA_SKIN
 SH_NEAR = (-104.0, 44.0)
@@ -18,26 +18,60 @@ TORSO = [(-56, -8), (-112, 18), (-136, 60), (-132, 140), (-110, 220), (-84, 296)
 
 
 def quiver():
+    """gold quiver on his back, gold-fletched arrows over the near shoulder"""
     pen = Pen("rama.quiver")
     out = []
     q = np.array([(-150, -70), (-112, -92), (40, 250), (8, 270)], float)
-    for k, (x, y, col) in enumerate([(-150, -120, C.RED), (-132, -132, C.GOLD), (-114, -128, C.RED), (-160, -100, C.GOLD)]):
+    for k, (x, y) in enumerate([(-150, -120), (-132, -134), (-114, -128), (-162, -100)]):
         f = np.array([(x, y + 34), (x - 12, y), (x - 4, y - 26), (x + 8, y), (x + 12, y + 34)], float)
         out.append(ink([(x, y + 40), (x + 6, y + 80)], w=3.4, seed=pen.s()))
-        out.append(shape(f, col, w=2.6, seed=pen.s(), breaks=1))
+        out.append(shape(f, C.GOLD_L if k % 2 else C.GOLD, w=2.6, seed=pen.s(), breaks=1))
         out.append(fine([(x - 2, y - 18), (x, y + 30)], w=1.4, seed=pen.s()))
-    out.append(shape(q, C.RED_D, w=3.8, seed=pen.s(), smooth=False))
-    out.append(shape(np.array([(-156, -64), (-106, -98), (-96, -78), (-146, -46)], float), C.GOLD, w=3, seed=pen.s(), smooth=False))
-    for u in (0.4, 0.7):
+    out.append(shape(q, C.GOLD, w=3.8, seed=pen.s(), smooth=False))
+    out.append(clipped(q, [path_el(halfplane(100, (-60, -100)), C.GOLD_D)]))
+    for u in (0.2, 0.5, 0.8):
         a = q[0] + (q[3] - q[0]) * u
         b = q[1] + (q[2] - q[1]) * u
-        out.append(ink([a, b], w=6, col=C.GOLD, seed=pen.s()))
+        out.append(ink([a, b], w=6, col=C.RED, seed=pen.s()))
+    out.append(shape(np.array([(-156, -64), (-106, -98), (-96, -78), (-146, -46)], float), C.GOLD_L, w=3, seed=pen.s(),
+                     smooth=False))
+    return "".join(out)
+
+
+def legs_svg(pen):
+    """wide archer's stance in a puffy saffron dhoti: front knee bent toward the target, back leg braced"""
+    out = []
+    back = [(-50, 320), (-150, 530), (-250, 720)]
+    front = [(40, 320), (170, 510), (186, 720)]
+    for name, j, fw in (("rama.leg.back", back, [150, 150, 120, 96, 70]), ("rama.leg.front", front, [160, 160, 126, 100, 74])):
+        jj = np.array(j, float)
+        # calf and foot below the gathered cuff
+        ank = jj[-1]
+        d = jj[-1] - jj[-2]
+        d /= np.linalg.norm(d)
+        calf = np.array([ank - d * 50 + [-26, 0], ank - d * 50 + [26, 0], ank + [22, 30], ank + [-20, 30]], float)
+        out.append(shape(calf, SK_D if "back" in name else SK, w=3.6, seed=pen.s(), breaks=2))
+        foot = np.array([ank + [-34, 22], ank + [30, 22], ank + [96, 46], ank + [92, 62], ank + [-38, 62]], float)
+        out.append(shape(foot, SK_D if "back" in name else SK, w=3.6, seed=pen.s(), breaks=2))
+        out.append(ink([ank + [-24, 12], ank + [26, 12]], w=7, col=C.GOLD, seed=pen.s()))
+        out.append(fine([ank + [60, 50], ank + [64, 58]], w=1.6, seed=pen.s()))
+        out.append(tube(np.vstack([jj[:-1], jj[-1] - d * 40]), fw, C.SAFFRON if "front" in name else C.SAFFRON,
+                        C.RED, name))
+        cuff = jj[-1] - d * 42
+        out.append(ink([cuff + [-40, 0], cuff + [40, 0]], w=10, col=C.GOLD, seed=pen.s(), press=0.1))
+    # front pleated fall between the legs
+    fall = np.array([(-30, 310), (40, 310), (60, 470), (30, 560), (-6, 560), (-24, 470)], float)
+    out.append(shape(fall, C.SAFFRON_L, w=3.6, seed=pen.s(), breaks=2))
+    for x0 in (-6, 14, 34):
+        out.append(fine([(x0, 330), (x0 + 6, 440), (x0 + 2, 550)], w=1.8, seed=pen.s()))
     return "".join(out)
 
 
 def torso(legs=True):
     pen = Pen("rama.torso")
     out = [quiver()]
+    if legs:
+        out.append(legs_svg(pen))
     t = np.array(TORSO, float)
     out.append(blob(t, SK, seed=pen.s()))
     inner = [path_el(halfplane(100, (-30, -20)), SK_D)]
@@ -50,11 +84,7 @@ def torso(legs=True):
     out.append(fine([(10, 150), (12, 200), (8, 250)], w=1.8, seed=pen.s()))
     out.append(ticks([(-20, 180), (40, 180), (-16, 220), (40, 222)], length=8, angle=0, seed=pen.s()))
     out.append(path_el(ellipse_pts(14, 262, 5, 4, n=8), FINE, 0.8))
-    # sacred thread: near shoulder to far hip
-    for k in range(3):
-        out.append(ink([(-112 + k * 4, 30 + k * 3), (-20, 140 + k * 3), (70, 290 + k * 2)], w=2.0, col=C.LILAC_L,
-                       seed=pen.s(), taper=(0.05, 0.05), press=0.1))
-    # gold collar necklace with a teal-stone pendant, and a long bead chain
+    # gold collar and a string of dark beads
     col = [(-66, 2), (-30, 50), (10, 64), (50, 50), (80, 14)]
     out.append(ink(col, w=16, col=C.GOLD, seed=pen.s(), taper=(0.1, 0.1), press=0.1))
     out.append(ink([(p[0], p[1] + 6) for p in col], w=3, col=C.GOLD_D, seed=pen.s()))
@@ -62,47 +92,37 @@ def torso(legs=True):
     out.append(ink([(p[0], p[1] + 9) for p in col], w=2.4, seed=pen.s()))
     pend = np.array([(0, 66), (22, 66), (24, 92), (11, 108), (-2, 92)], float)
     out.append(shape(pend, C.GOLD, w=2.8, seed=pen.s(), breaks=1))
-    out.append(shape(ellipse_pts(11, 84, 7, 9, n=10), C.TEAL_L, w=2, seed=pen.s(), breaks=1))
+    out.append(shape(ellipse_pts(11, 84, 7, 9, n=10), C.RED, w=2, seed=pen.s(), breaks=1))
     out.append(sparkle(14, 80, r=8, seed=pen.s()))
-    chain = crspline(np.array([(-80, 10), (-50, 120), (10, 170), (66, 120), (92, 30)], float), step=P(9))
-    for i, (x, y) in enumerate(chain):
-        out.append(path_el(ellipse_pts(x, y, P(4.2), P(4.2), n=7), C.RED if i % 3 == 0 else C.GOLD_L))
-        out.append(path_el(ellipse_pts(x + P(1), y + P(1), P(1.5), P(1.5), n=5), INK, 0.7))
-    # crimson sash and gold belt at the waist
-    sash = np.array([(-92, 280), (70, 284), (74, 322), (-90, 318)], float)
-    out.append(shape(sash, C.RED, w=3.6, seed=pen.s(), smooth=False))
-    out.append(clipped(sash, [path_el(halfplane(100, (-10, 270)), C.RED_D)]))
-    out.append(ink([(-90, 300), (70, 304)], w=7, col=C.GOLD, seed=pen.s(), press=0.1))
-    knot = np.array([(30, 300), (58, 318), (64, 380), (40, 420), (26, 360)], float)
-    if legs:
-        out.insert(1, dhoti(pen))
-    out.append(shape(knot, C.RED, w=3, seed=pen.s(), breaks=2))
-    out.append(fine([(36, 330), (44, 380), (40, 410)], w=1.8, seed=pen.s()))
+    chain_ = crspline(np.array([(-80, 10), (-50, 120), (10, 170), (66, 120), (92, 30)], float), step=P(9))
+    for i, (x, y) in enumerate(chain_):
+        out.append(path_el(ellipse_pts(x, y, P(4.4), P(4.4), n=7), C.RED_D))
+        out.append(path_el(ellipse_pts(x - P(1.2), y - P(1.2), P(1.4), P(1.4), n=5), C.SAFFRON_L, 0.8))
+    # saffron upper cloth: from the far shoulder across the chest to the near hip
+    utt = np.array([(60, 6), (114, 40), (40, 160), (-60, 270), (-110, 300), (-130, 250), (-40, 170), (30, 70)], float)
+    out.append(blob(utt, C.SAFFRON, seed=pen.s()))
+    out.append(clipped(utt, [path_el(halfplane(100, (-10, 100)), C.RED),
+                             ink([(100, 40), (10, 150), (-100, 270)], w=5, col=C.SAFFRON_L, seed=pen.s(), taper=(0.3, 0.3))]))
+    out.append(outline(utt, w=4.0, seed=pen.s(), breaks=3))
+    for k in range(3):
+        out.append(fine([(78 - k * 26, 40 + k * 30), (20 - k * 26, 130 + k * 30), (-60 - k * 10, 230 + k * 10)], w=1.9,
+                        seed=pen.s()))
+    tail = np.array([(-112, 270), (-140, 300), (-196, 420), (-176, 470), (-150, 400), (-118, 320)], float)
+    out.append(shape(tail, C.SAFFRON, w=3.4, seed=pen.s(), breaks=2))
+    out.append(clipped(tail, [path_el(halfplane(100, (-150, 300)), C.RED)]))
+    # gold sash at the waist, knotted, one end hanging
+    sash = np.array([(-92, 280), (70, 284), (74, 324), (-90, 318)], float)
+    out.append(shape(sash, C.GOLD, w=3.6, seed=pen.s(), smooth=False))
+    out.append(clipped(sash, [path_el(halfplane(100, (-10, 270)), C.GOLD_D),
+                              ink([(-90, 300), (70, 304)], w=4, col=C.GOLD_L, seed=pen.s())]))
+    knot = np.array([(30, 300), (62, 318), (70, 420), (44, 470), (28, 380)], float)
+    out.append(shape(knot, C.GOLD, w=3, seed=pen.s(), breaks=2))
+    out.append(clipped(knot, [path_el(halfplane(100, (40, 300)), C.GOLD_D)]))
+    out.append(fine([(40, 330), (50, 400), (46, 450)], w=1.8, seed=pen.s()))
     return "".join(out)
 
 
-def dhoti(pen):
-    out = []
-    d = np.array([(-92, 300), (70, 300), (96, 420), (110, 600), (118, 760), (40, 770), (10, 640), (-10, 770),
-                  (-96, 764), (-104, 600), (-112, 420)], float)
-    out.append(blob(d, C.GOLD_L, seed=pen.s()))
-    out.append(clipped(d, [path_el(halfplane(96, (-30, 300)), C.GOLD),
-                           path_el(np.array([(-120, 730), (130, 730), (130, 780), (-120, 780)]), C.RED)]))
-    out.append(outline(d, w=4.2, seed=pen.s(), breaks=4))
-    for x0 in (-60, -30, 0, 30):
-        out.append(fine([(x0, 330), (x0 + 6, 480), (x0 + 2, 640)], w=1.9, seed=pen.s()))
-    out.append(ink([(-6, 320), (2, 480), (6, 640), (10, 760)], w=3.2, seed=pen.s()))
-    out.append(dash_row(crspline(np.array([(-96, 736), (-10, 742), (40, 740), (116, 730)], float), step=P(2)),
-                        spacing=12, length=6, ang=70, col=C.GOLD_L, op=0.9))
-    # feet with anklets
-    for fx in (-56, 76):
-        f = np.array([(fx - 30, 770), (fx + 20, 770), (fx + 60, 796), (fx + 56, 810), (fx - 34, 810)], float)
-        out.append(shape(f, SK, w=3.6, seed=pen.s(), breaks=2))
-        out.append(ink([(fx - 30, 772), (fx + 22, 772)], w=6, col=C.GOLD, seed=pen.s()))
-    return "".join(out)
-
-
-TORSO_BOX = (-190, -150, 140, 830)
+TORSO_BOX = (-320, -150, 300, 810)
 TORSO_BOX_NOLEGS = (-190, -150, 140, 440)
 
 ARM_POSES = {
@@ -171,7 +191,7 @@ def arrow(length=520, brahma=False):
     out.append(ink([(4, -1), (length - 4, -1)], w=4, col=C.GOLD_L if brahma else C.GOLD, seed=pen.s(), taper=(0.02, 0.02)))
     for sgn in (-1, 1):
         f = np.array([(6, 0), (60, 0), (40, sgn * 26), (0, sgn * 24)], float)
-        out.append(shape(f, C.RED, w=2.6, seed=pen.s(), breaks=1, smooth=False))
+        out.append(shape(f, C.GOLD_L, w=2.6, seed=pen.s(), breaks=1, smooth=False))
         out.append(fine([(10, sgn * 6), (44, sgn * 18)], w=1.4, seed=pen.s()))
     head = np.array([(length - 6, -14), (length + 46, 0), (length - 6, 14), (length + 4, 0)], float)
     out.append(shape(head, C.GOLD, w=3, seed=pen.s(), breaks=1, smooth=False))

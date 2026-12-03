@@ -61,23 +61,23 @@ def cast_sheet():
     can = Image.new("RGBA", (W, H), PAPER + (255,))
     d = ImageDraw.Draw(can)
     label(d, (50, 34), TITLE, 58)
-    label(d, (50, 104), "Design sheet 1 of 2  ·  the cast  ·  all drawn in code, original designs  ·  Rama drawn heroic, "
-                        "the caricature goes on Ravana", 28, weight="Medium")
+    label(d, (50, 104), "Design sheet 1 of 2  ·  the cast  ·  all drawn in code, original drawings that follow "
+                        "the traditional iconography of your references", 28, weight="Medium")
     d.line([(50, 150), (W - 50, 150)], fill=INK, width=3)
 
     # --- Rama, full figure at full draw
     ST.rama(can, chain(T(290, 440), S(0.52)), expr="aim")
     label(d, (300, 900), "RAMA", 40, anchor="ma")
-    label(d, (300, 946), "tall V build · stepped gold crown · lotus eyes · teal skin · tilak", 21, anchor="ma",
+    label(d, (330, 946), "blue skin · topknot · saffron dhoti + upper cloth · gold bow", 21, anchor="ma",
           weight="Medium")
     # --- Rama heads
     heads_row(can, d, RH, ["calm", "blink", "aim", "resolve", "surprise", "speak", "smile"], RH.BOX, 0.5,
               660, 160, (180, 380), crop=0.88, cols=4)
 
     # --- Ravana, full figure with all ten heads
-    ST.ravana(can, chain(T(1800, 520), S(0.4)), expr="sneer", far="sword_up")
+    ST.ravana(can, chain(T(1790, 520), S(0.4)), expr="sneer", far="sword_down")
     label(d, (1800, 900), "RAVANA", 40, anchor="ma")
-    label(d, (1800, 946), "ten heads on a fanned cape · barrel body · curling moustache · tusks · Shiva's ash lines",
+    label(d, (1800, 946), "ten heads in a row · tall gold crowns · V brows + ash lines · curled moustache · gold on muscle",
           21, anchor="ma", weight="Medium")
     # --- Matali, seated
     ST.matali(can, chain(T(2600, 360), S(0.62)), expr="neutral")
@@ -86,15 +86,16 @@ def cast_sheet():
     d.line([(50, 990), (W - 50, 990)], fill=INK, width=2)
 
     # --- Ravana heads (main) + one back head
-    heads_row(can, d, VH, ["sneer", "blink", "grin", "laugh", "roar", "shock", "pain"], VH.BOX, 0.38, 40, 1000,
-              (172, 0), crop=0.88)
-    im = draw_svg(VH.head("grin", back=True), VH.BOX, 0.3)
-    can.alpha_composite(im, (1250, 1030))
-    label(d, (1250 + im.width // 2, 1030 + im.height + 2), "BACK HEAD (x9)", 20, anchor="ma")
-    im = draw_svg(VH.stump(), VH.BOX, 0.42)
-    im = im.crop((0, int(im.height * 0.62), im.width, im.height))
-    can.alpha_composite(im, (1150, 1500))
-    label(d, (1150 + im.width // 2, 1500 + im.height + 2), "STUMP", 20, anchor="ma")
+    heads_row(can, d, VH, ["sneer", "blink", "grin", "laugh", "roar", "shock", "pain"], VH.BOX, 0.34, 40, 1000,
+              (168, 0), crop=0.8)
+    im = draw_svg(VH.head("grin", turn=0.6, side=True), VH.BOX, 0.26)
+    im = im.crop((0, 0, im.width, int(im.height * 0.8)))
+    can.alpha_composite(im, (1225, 1040))
+    label(d, (1225 + im.width // 2, 1040 + im.height + 2), "SIDE HEAD (x9)", 20, anchor="ma")
+    im = draw_svg(VH.stump(), VH.BOX, 0.4)
+    im = im.crop((0, int(im.height * 0.72), im.width, im.height))
+    can.alpha_composite(im, (1180, 1560))
+    label(d, (1180 + im.width // 2, 1560 + im.height + 4), "STUMP", 20, anchor="ma")
     # --- Matali heads
     heads_row(can, d, MH, ["neutral", "blink", "squint", "shock", "shout", "grimace"], MH.BOX, 0.33, 1420, 1000,
               (122, 0), crop=0.62)
@@ -129,9 +130,9 @@ def cast_sheet():
     im = draw_svg(RB.quiver(), (-200, -160, 80, 290), 0.6)
     can.alpha_composite(im, (760, 1400))
     label(d, (760 + im.width // 2, 1400 + im.height + 2), "QUIVER", 20, anchor="ma")
-    im = draw_svg(RH.crown(), (-120, -420, 120, -70), 0.6)
-    can.alpha_composite(im, (960, 1400))
-    label(d, (960 + im.width // 2, 1400 + im.height + 2), "CROWN", 20, anchor="ma")
+    im = draw_svg(VH.crown(), (-230, -480, 230, -120), 0.5)
+    can.alpha_composite(im, (930, 1420))
+    label(d, (930 + im.width // 2, 1420 + im.height + 2), "RAVANA'S CROWN", 20, anchor="ma")
     out = finish(can, t=0.2, frame=1, vignette=False)
     out.save(os.path.join(OUT, "design_sheet_1_cast.png"))
     return out
@@ -160,7 +161,7 @@ def sets_sheet():
     notes = [
         "Light: sun high on the right; every figure splits into a lit and a shade tone along a hard diagonal.",
         "Day: pale blue sky, warm sun with halo and rays, blue-violet shadows on the plain.",
-        "Lanka: gold gopurams on an indigo hill, teal sea at the horizon.",
+        "Lanka: gold gopurams on an indigo hill, blue sea at the horizon.",
         "Life in back: circling vultures, fluttering tower flags, drifting dust, Indra's banner, spinning wheels.",
         "Beheadings are bloodless: heads pop off, spin away, and a new one sprouts on the stump.",
     ]
@@ -185,11 +186,11 @@ def sets_sheet():
     sx, sy = 1900, 180
     label(d, (sx, sy), "LOCKED PALETTE", 40)
     roles = {
-        "Indigo": "day shadow, armour, deep sky; palest tones = lilac eye whites, clouds",
-        "Teal": "Rama's skin, the sea",
-        "Gold": "Lanka, crowns, chariot, sun, Rama's silk, Brahma's arrow",
+        "Blue": "Rama's skin, sky, sea; palest tones = lilac eye whites, clouds",
+        "Indigo": "day shadows, Matali's tunic, Ravana's car, hair sheen",
+        "Saffron + crimson": "both dhotis, Rama's upper cloth, crown flames, banners, tongues",
+        "Gold": "Lanka, crowns, jewellery, bow, quiver, chariot, sun, Brahma's arrow",
         "Bronze skin": "Ravana and Matali",
-        "Crimson": "Ravana's silks + cape, banners, tongues, gums, tilak",
         "Ink": "sepia-black line #170b08; finest strokes dark red",
     }
     y = sy + 64

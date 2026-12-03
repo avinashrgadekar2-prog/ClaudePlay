@@ -49,8 +49,8 @@ def ravana_chariot(can, M, expr="roar", spin=0.0, **kw):
 def wide_frame(t=0.4):
     can = ST.new_canvas()
     cam = CA.Cam(540, 960, 1.0)
-    CA.backdrop(can, cam, t)
-    ravana_chariot(can, chain(cam.M(1.0), T(900, 1150), S(0.37)), expr="roar", far="sword_up")
+    CA.backdrop(can, cam, t, blur=3)
+    ravana_chariot(can, chain(cam.M(1.0), T(770, 1090), S(0.34)), expr="roar", far="sword_up")
     rama_chariot(can, chain(cam.M(1.0), T(300, 1930), S(0.9)), t=t, expr="aim",
                  rama_kw=dict(far_rot=-22, near_rot=-12, head_rot=-6))
     CA.layer(can, __import__("sets.lanka", fromlist=["x"]), "lanka", "fg", cam)
@@ -63,7 +63,7 @@ def ravana_close(t=0.6):
     CA.backdrop(can, cam, t, blur=7)
     M = chain(T(560, 1060), S(0.82))
     ST.ravana(can, M, expr="grin", grow=0.82, far="sword_up", legs=False,
-              back_exprs=["laugh", "grin", "sneer", "roar", "grin", "laugh", "sneer", "grin", "roar"])
+              back_exprs=["laugh", "grin", "sneer", "roar", "grin", "roar", "laugh", "sneer", "grin"])
     return can
 
 
