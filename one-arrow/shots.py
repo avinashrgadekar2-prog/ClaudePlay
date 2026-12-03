@@ -376,7 +376,8 @@ def shot5(t):
         side.append("fall" if t >= t0 else "shock")
         k = min(1.2, snap(t - t0)) if t >= t0 else 0
         wob.append((0, q(14 * k, 2), q(22 * k * (-1 if V.SIDE[i][0] < 0 else 1), 2)))
-    rv = drawn(sc, ravana_fig, main, side, (-118, -48), (122, 46), 0, 0, wob)
+    rv = drawn(sc, ravana_fig, main, side, (-118, -48), (122, 46), 0, 0, wob, 1.0)
+    rv += g(drawn(sc, R.arrow, length=440, lit=False), 0, -560, 0, 1, 440 + 30, 0)   # the arrow stays in the plate
     rama_expr = pick(t, [(0, "focus"), (0.5, "blink"), (0.6, "neutral"), (1.15, "joy"), (1.9, "blink"),
                          (1.98, "joy")])
     rfig, _, _ = drawn(0.62, rama_fig, rama_expr, (-14, -18), (8, 6), "open", 0.0,
