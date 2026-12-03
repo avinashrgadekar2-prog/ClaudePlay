@@ -79,7 +79,10 @@ def render_shot(name, a, b):
     os.makedirs(d, exist_ok=True)
     for f in range(a, b):
         fn = os.path.join(d, f"{f:04d}.png")
-        frame(f).save(fn, compress_level=1)
+        if os.path.exists(fn):
+            continue
+        frame(f).save(fn + ".tmp.png", compress_level=1)
+        os.replace(fn + ".tmp.png", fn)
     mp4 = os.path.join(BUILD, f"{name}.mp4")
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(SH.FPS), "-start_number", str(a), "-i",
                     os.path.join(d, "%04d.png"), "-frames:v", str(b - a), "-c:v", "libx264", "-crf", "17", "-preset", "slow",
