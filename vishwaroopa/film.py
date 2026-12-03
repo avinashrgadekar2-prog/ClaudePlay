@@ -465,8 +465,9 @@ def stream(t, line):
 def flash_amt(t):
     a = 0.0
     for t0, amp, k in ((35.75, 0.35, 6), (38.0, 0.55, 3), (60.75, 0.6, 5), (64.0, 0.18, 10)):
-        if t >= t0:
-            a = max(a, amp * math.exp(-k * (t - t0)))
+        if t >= t0 - 0.2:
+            rise = ease((t - (t0 - 0.2)) / 0.2)
+            a = max(a, amp * rise * math.exp(-k * max(0.0, t - t0)))
     return a
 
 
