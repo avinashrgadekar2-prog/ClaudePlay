@@ -1,0 +1,5 @@
+out/*
+!out/sheet_cast.png
+!out/sheet_set.png
+!out/compare_refs.png
+__pycache__/
