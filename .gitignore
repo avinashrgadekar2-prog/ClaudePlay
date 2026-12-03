@@ -5,3 +5,5 @@
 destroyer-video/
 midgley/build/
 midgley/**/__pycache__/
+ravana/build/
+ravana/**/__pycache__/
