@@ -245,14 +245,15 @@ def shot2(t):
         grip = (wf[0] + 16 * math.sin(math.radians(90)), wf[1])
         start = (grip[0] - 120, grip[1] - 6)
         u = ease((t - 0.45) / 0.7)
-        tgt = (start[0] + (CHEEK[0] - start[0]) * u, start[1] + (CHEEK[1] - start[1]) * u + math.sin(t * 40) * 1.2 * u)
+        still = 1 - ease((t - 1.75) / 0.12)
+        tgt = (start[0] + (CHEEK[0] - start[0]) * u, start[1] + (CHEEK[1] - start[1]) * u + math.sin(t * 40) * 1.2 * u * still)
         ab = ik(RB_SH, tgt, R.UA, R.FA, sign=-1)
         hb = "pinch"
     else:
         ab, hb = (8.0, 6.0), "open"
     head_rot = keys(t, [(0, 0.0), (0.4, -4.0)])
     stream = 0.6 + 0.4 * math.sin(t * 3)
-    breathe = math.sin(t * 2.2) * 3
+    breathe = math.sin(t * 2.2) * 3 * (1 - ease((t - 1.75) / 0.12))
     glint = 1.0 if (t * 8) % 2 < 1.4 else 0.0
     root = (1150, 2350)
     face = (1156, 1342)
@@ -286,7 +287,7 @@ def shot3(t):
     wob = [(0, q(math.sin(t * 9 + i) * 4, 2), 0) for i in range(9)]
     head_rot = keys(t, [(0, 0.0), (0.3, -5.0), (0.7, 5.0), (1.05, -3.0), (1.45, -8.0)])
     head_dy = keys(t, [(0, 0.0), (0.05, 10.0), (1.45, -16.0)])
-    heave = 0.018 * abs(math.sin(t * 7)) if not shock else 0.0
+    heave = 0.018 * abs(math.sin((t - 0.3) * 7)) if (0.3 < t and not shock) else 0.0
     rv = drawn(sc, ravana_fig, main, side, af, ab, head_dy, head_rot, wob, 0.0, q(heave, 0.002))
     recoil = keys(t, [(0, 0.0), (1.45, 1.0)])
     chars = at(rv, 1200 + 26 * recoil, 2300, sc, 3.5 * recoil)
@@ -308,7 +309,7 @@ def shot4(t):
     sc = 2.1
     hit = t >= IMPACT
     crack = ease((t - IMPACT) / 0.25) if hit else 0.0
-    jolt = 22 * (snap(t - IMPACT) - 1 + 1) * math.exp(-5 * (t - IMPACT)) if hit else 0
+    jolt = 22 * snap(t - IMPACT) * math.exp(-5 * (t - IMPACT)) * (1 - ease((t - 0.6) / 0.2)) if hit else 0
     body = drawn(sc, ravana_fig, "shock", "shock", (-118, -48), (122, 46), -16, -8, None, crack)
     bx = 1200 + jolt
     chars = at(body, bx, 2380, sc)
@@ -332,10 +333,10 @@ def shot5(t):
     """WIDE. Ravana topples, heads drooping one by one; Lakshmana and the vanaras cheer; dawn breaks."""
     ref = (1150, 1500)
     sc = 0.6
-    fall_u = min(1.0, max(0.0, (t - 0.15) / 0.9))
+    fall_u = min(1.0, max(0.0, (t - 0.3) / 0.8))
     rot = 84 * fall_u ** 2.2
-    if t > 1.05:
-        rot = 84 + 5 * math.exp(-6 * (t - 1.05)) * math.sin(22 * (t - 1.05))
+    if t > 1.1:
+        rot = 84 + 5 * math.exp(-6 * (t - 1.1)) * math.sin(22 * (t - 1.1))
     main = pick(t, [(0, "shock"), (0.45, "fall")])
     order = [0, 5, 1, 6, 2, 7, 3, 8, 4]
     side, wob = [], []
@@ -354,7 +355,7 @@ def shot5(t):
     jump = lambda ph, t0: -abs(math.sin((t - t0) * 9 + ph)) * 16 if t >= t0 else 0
     v1 = drawn(0.8, A.vanara, "cheer" if t >= 0.3 else "idle", "vb1", 1)
     v2 = drawn(0.85, A.vanara, "cheer" if t >= 0.42 else "idle", "vb2", -1)
-    chars = (at(rv, 1300, 1480, sc, rot) + dust(1300 + 820 * sc, 1480, t - 1.05, s=1.0)
+    chars = (at(rv, 1300, 1480, sc, rot) + dust(1300 + 820 * sc, 1480, t - 1.1, s=1.0)
              + at(rfig, 640, 1600, 0.66))
     front = (at(lf, 1230, 1880 + jump(0, 0.35), 0.78)
              + at(v1, 470, 1900 + jump(1, 0.3), 0.76) + at(v2, 880, 1940 + jump(2, 0.42), 0.8))

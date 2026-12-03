@@ -11,53 +11,88 @@ from PIL import Image, ImageDraw, ImageFont
 import engine as E
 import shots as X
 
-TRANS = 8 / 30   # dissolve length, inside the outgoing shot's file
-SETTLE = 0.35    # how long the incoming camera takes to reach its own framing
+ZT = 9 / 30   # zoom-through: frames pushing in at the end of a shot, and pulling out at the start of the next
+GOLD_RGB = (226, 164, 42)
 
-# Match points (world coords of each shot): the outgoing camera pushes toward a_anchor; the incoming shot opens
-# framed on b_anchor at b_start zoom and carries the same motion on into its own framing.
-MATCH = {
-    0: dict(a_anchor=(1200, 834), zf=1.22, b_anchor=(1156, 1342), b_start=0.88),     # Ravana's face -> Rama's face
-    1: dict(a_anchor=(1704, 1496), zf=1.16, b_anchor=(1200, 1560), b_start=0.9),    # arrowhead -> Ravana's face
-    2: dict(a_anchor=(1226, 1740), zf=1.6, b_anchor=(1200, 1204), b_start=0.86),   # chest plate -> same plate
-    3: dict(a_anchor=(1200, 1204), zf=0.86, b_anchor=(1300, 1144), b_start=1.14),   # pull out from the plate
+# Each seam is hidden inside a flat gold area that fills the whole frame on both sides of the cut.
+# (shot, local time, guessed world point, search zoom): the exact point is found by find_anchor().
+SEAMS = {
+    0: dict(a=(0, 2.2, (1241, 1119), 3.0), b=(1, 0.0, (1124, 1583), 2.0)),    # Ravana's belt  -> Rama's quiver
+    1: dict(a=(1, 2.2, (1690, 1496), 2.5), b=(2, 0.0, (1240, 1892), 2.0)),    # arrowhead      -> Ravana's belt
+    2: dict(a=(2, 2.2, (1260, 1742), 2.5), b=(3, 0.0, (1200, 1204), 1.2)),    # chest plate    -> chest plate
+    3: dict(a=(3, 1.1, (1200, 1204), 1.2), b=(4, 0.0, (1300, 1144), 4.0)),    # cracked plate  -> falling plate
 }
+ANCHORS = {}
 
 
-def raw(i, t):
-    bg, fg, cam, ref, blur, post = X.SHOTS[i].fn(max(t, -TRANS))
-    x, y, z, r = cam
-    sh = X.SHOTS[i]
-    # outgoing: in the last TRANS seconds push (or pull) toward the match point, ease-in so velocity is continuous
-    if i in MATCH and t > sh.dur - TRANS:
-        m = MATCH[i]
-        u = E.ease((t - (sh.dur - TRANS)) / TRANS)
-        z *= 1 + (m["zf"] - 1) * u
-        x += (m["a_anchor"][0] - x) * 0.6 * u
-        y += (m["a_anchor"][1] - y) * 0.6 * u
-    # incoming: opens on the match point and settles into its own framing
-    if i - 1 in MATCH and t < SETTLE:
-        m = MATCH[i - 1]
-        e = E.ease((t + TRANS) / (TRANS + SETTLE))
-        z *= m["b_start"] + (1 - m["b_start"]) * e
-        x = m["b_anchor"][0] + (x - m["b_anchor"][0]) * e
-        y = m["b_anchor"][1] + (y - m["b_anchor"][1]) * e
-    img = E.compose(bg, fg, (x, y, z, r), ref, blur)
+def raw(i, t, cam_over=None):
+    bg, fg, cam, ref, blur, post = X.SHOTS[i].fn(t)
+    img = E.compose(bg, fg, cam_over or cam, ref, blur)
     if post:
         img = post(img)
     return img
 
 
+def find_anchor(i, t, guess, zs, win=260):
+    """The gold point farthest from any line near `guess`, and the zoom at which gold fills the frame."""
+    from scipy.ndimage import distance_transform_edt
+    _, _, cam, _, _, _ = X.SHOTS[i].fn(t)
+    img = np.asarray(raw(i, t, (guess[0], guess[1], zs, cam[3])).convert("RGB")).astype(int)
+    gold = (np.abs(img - np.array(GOLD_RGB)).sum(2) < 40)
+    dist = distance_transform_edt(gold)
+    cy, cx = E.H // 2, E.W // 2
+    box = dist[cy - win:cy + win, cx - win:cx + win]
+    py, px = np.unravel_index(np.argmax(box), box.shape)
+    r_px = box[py, px]
+    # undo the camera (rotation included) to get the world point
+    dx, dy = px - win, py - win
+    rr = math.radians(-cam[3])
+    wx = guess[0] + (dx * math.cos(rr) - dy * math.sin(rr)) / zs
+    wy = guess[1] + (dx * math.sin(rr) + dy * math.cos(rr)) / zs
+    z_fill = zs * math.hypot(E.W / 2, E.H / 2) / max(r_px - 3, 1) * 1.08
+    return (wx, wy), z_fill, r_px
+
+
+def anchors():
+    if ANCHORS:
+        return ANCHORS
+    for k, sd in SEAMS.items():
+        for side in ("a", "b"):
+            i, t, guess, zs = sd[side]
+            t = min(t, X.SHOTS[i].dur - 1e-3)
+            pt, zf, r = find_anchor(i, t, guess, zs)
+            ANCHORS[(k, side)] = (pt, zf)
+            print(f"seam {k}{side}: shot {i + 1} at {pt[0]:.1f},{pt[1]:.1f}  clear r={r:.0f}px  fill zoom {zf:.1f}",
+                  flush=True)
+    return ANCHORS
+
+
+def zoom_cam(cam, anchor, z_fill, u):
+    """u: 0 = the shot's own camera, 1 = filled with gold at the anchor. Zoom is interpolated in log space;
+    the anchor glides to the frame centre in screen space so it never leaves the frame."""
+    x, y, z, r = cam
+    zz = math.exp(math.log(z) + (math.log(z_fill) - math.log(z)) * u)
+    ox, oy = (anchor[0] - x) * z, (anchor[1] - y) * z      # anchor's screen offset under the shot's camera
+    k = 1 - u
+    return (anchor[0] - ox * k / zz, anchor[1] - oy * k / zz, zz, r * k)
+
+
 def frame(i, t):
-    """Finished frame of shot i at local time t; its last TRANS seconds dissolve into the next shot,
-    whose clock is already running (negative local time), so nothing freezes."""
+    """Finished frame of shot i at local time t. Ends push into gold; starts pull out of gold. No dissolve."""
     sh = X.SHOTS[i]
-    tail = sh.dur - t
-    if i + 1 < len(X.SHOTS) and tail <= TRANS:
-        u = E.ease(1 - tail / TRANS)
-        img = Image.blend(raw(i, t), raw(i + 1, t - sh.dur), u)
-    else:
-        img = raw(i, t)
+    A = anchors()
+    cam = X.SHOTS[i].fn(t)[2]
+    over = None
+    if i in SEAMS and t > sh.dur - ZT:                      # push in to fill
+        pt, zf = A[(i, "a")]
+        u = (t - (sh.dur - ZT)) / ZT                       # reaches 1 on the shot's last frame
+        u = min(1.0, u * ZT / (ZT - 1 / E.FPS))
+        over = zoom_cam(cam, pt, zf, u ** 2)               # accelerate in
+    elif i - 1 in SEAMS and t < ZT:                         # pull out of fill
+        pt, zf = A[(i - 1, "b")]
+        u = 1 - t / ZT
+        over = zoom_cam(cam, pt, zf, u ** 2)               # decelerate out
+    img = raw(i, t, over)
     gt = X.STARTS[i] + t
     img = E.finish_frame(img, gt)
     return E.caption(img, gt)
