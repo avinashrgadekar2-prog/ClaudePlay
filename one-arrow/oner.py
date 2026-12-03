@@ -39,8 +39,8 @@ CHARIOT = (RV[0] - 110 * SV, RV[1] + 122 * SV)
 ORDER = [0, 5, 1, 6, 2, 7, 3, 8, 4]
 CHEEK = (-70.0, -728.0)
 
-T_RAISE, T_NOCK, T_DRAW = 2.55, 2.8, 2.85     # Rama
-T_ANGER, T_FIST = 3.9, 4.15                   # Ravana
+T_RAISE, T_NOCK, T_DRAW = 3.2, 3.45, 3.5     # Rama
+T_ANGER, T_FIST = 4.3, 4.55                   # Ravana
 T_REL = 5.62                                  # the release
 T_SEE = 6.25                                  # Ravana sees it coming
 T_HIT = 6.62                                  # impact
@@ -55,8 +55,8 @@ def wpt(root, sc, p, rot=0.0):
 # ---------------------------------------------------------------- Rama
 def rama_pose(t):
     """(expr, af, ab, hb, head_rot, nock, breathe)."""
-    expr = pick(t, [(0, "neutral"), (1.3, "blink"), (1.38, "neutral"), (2.7, "blink"), (2.78, "focus"),
-                    (3.4, "blink"), (3.48, "focus"), (4.5, "blink"), (4.58, "focus"), (T_REL, "focus"),
+    expr = pick(t, [(0, "neutral"), (1.3, "blink"), (1.38, "neutral"), (2.9, "blink"), (2.98, "focus"),
+                    (4.0, "blink"), (4.08, "focus"), (5.0, "blink"), (5.08, "focus"), (T_REL, "focus"),
                     (8.2, "joy"), (9.3, "blink"), (9.38, "joy")])
     af = keys(t, [(0, (-14.0, -18.0)), (T_RAISE, (-88.0, -2.0))])
     if t >= 7.2:
@@ -82,7 +82,7 @@ def rama_pose(t):
             k2 = ease((t - 7.2) / 0.8)
             ab = (ab[0] + (8 - ab[0]) * k2, ab[1] + (6 - ab[1]) * k2)
     head_rot = keys(t, [(0, 0.0), (T_RAISE, -4.0), (T_REL, -1.0), (8.2, 3.0)])
-    still = 1 - ease((t - 3.6) / 0.2) + ease((t - T_REL) / 0.3)
+    still = 1 - ease((t - T_DRAW - 0.75) / 0.2) + ease((t - T_REL) / 0.3)
     breathe = math.sin(t * 2.2) * 3 * min(1.0, still)
     return expr, af, ab, hb, head_rot, nock, breathe
 
@@ -133,7 +133,7 @@ def ravana_draw(t, lw):
         main = pick(t, [(0, "neutral"), (0.4, "smug"), (0.75, "fall"), (0.82, "smug"), (2.6, "fall"),
                         (2.68, "smug")])
     else:
-        main = pick(t, [(T_ANGER, "anger"), (4.9, "fall"), (4.97, "anger"), (T_SEE, "shock"),
+        main = pick(t, [(T_ANGER, "anger"), (5.1, "fall"), (5.17, "anger"), (T_SEE, "shock"),
                         (T_FALL + 0.15, "fall")])
     side, wob = [], []
     for i in range(9):
@@ -187,7 +187,7 @@ def ravana_draw(t, lw):
 
 
 def lak_draw(t, lw):
-    expr = pick(t, [(0, "neutral"), (1.25, "shock"), (1.9, "neutral"), (3.2, "shock"), (3.9, "neutral"),
+    expr = pick(t, [(0, "neutral"), (1.25, "shock"), (1.9, "neutral"), (3.7, "shock"), (4.6, "neutral"),
                     (T_REL + 0.1, "shock"), (7.95, "joy")])
     cheer = keys(t, [(0, 0.0), (7.95, 1.0)])
     return X.drawn(lw, X.lak_fig, expr, X.q(min(cheer, 1.0), 0.05))
@@ -201,32 +201,20 @@ def _fall_pt(t):
 
 
 def _cam_keys():
+    """Few moves, each long and in one direction, with slow drifting holds between them."""
     rf = wpt(RV, SV, (0, -735))                 # Ravana's face
-    af = wpt(RA, SA, (4, -778))                 # Rama's face
-    tipd = (NOCK_W[0] + 484 * SA * DIRX, NOCK_W[1] + 484 * SA * DIRY)   # arrowhead at full draw
-    fist = wpt(RV, SV, (150, -980))             # raised fist, roughly
     pl = PLATE_W
-    trk = lambda tt, lead, z: (arrow_tip(tt)[0] + lead, arrow_tip(tt)[1] + 40, z)
     return [
-        (0.0, 1150, 1170, 0.66),        # wide: Lanka burning, both armies
-        (1.0, 1420, 1030, 0.98),        # push toward Ravana
-        (1.9, rf[0], rf[1] + 40, 2.1),  # on the laughing face
-        (2.25, 1080, 1000, 1.0),        # pan across the field, easing out a little
-        (2.68, af[0] + 20, af[1] + 10, 3.0),     # Rama's face
-        (3.2, 660, 1090, 1.45),         # pull back: the draw, Lakshmana beside him
-        (3.85, tipd[0] - 30, tipd[1], 2.6),       # push on the arrowhead
-        (4.2, 1260, 1000, 1.05),        # pan back across
-        (4.6, rf[0], (rf[1] + fist[1]) / 2 + 80, 1.45),   # Ravana roars, fist up
-        (5.15, rf[0] + 20, rf[1] + 60, 1.75),     # creeping in on the roar
-        (5.42, 1150, 1020, 1.08),       # pan to Rama
-        (5.68, NOCK_W[0] + 120, NOCK_W[1] + 20, 1.55),   # the release
-        (6.0, *trk(6.0, 140, 1.4)),     # ride with the arrow
-        (6.35, *trk(6.35, 120, 1.5)),
-        (T_HIT, pl[0], pl[1], 2.6),     # into the plate
-        (7.45, pl[0] + 10, pl[1], 2.85),
-        (8.15, *_fall_pt(8.15), 1.25), # pull out, riding the fall
-        (9.05, 1420, 1090, 0.78),
-        (10.0, 1410, 1052, 0.56),       # wide: dawn, all of them
+        (0.0, 1100, 1150, 0.62),        # wide: Lanka burning, both armies
+        (1.6, 1500, 1010, 1.0),         # push in on Ravana as he laughs
+        (2.1, 1490, 1015, 1.03),        # (hold, drifting)
+        (3.4, 650, 1080, 1.05),         # one slow pan across the field to Rama
+        (4.3, 760, 1090, 1.35),          # push in on the draw: face, hands, arrowhead
+        (5.5, 1080, 1130, 0.72),        # pull out: Ravana roaring on the right, Rama on the left
+        (5.65, 1088, 1130, 0.73),       # (hold: the release, the arrow leaves)
+        (6.62, pl[0] - 120, pl[1] - 60, 1.1),   # ease in with the arrow toward Ravana
+        (7.6, pl[0], pl[1] - 40, 1.45),         # keep pushing slowly through the hit
+        (10.0, 1410, 1052, 0.56),       # one long pull out: the fall, dawn, everyone
     ]
 
 
@@ -234,29 +222,24 @@ CAM_KEYS = _cam_keys()
 
 
 def _spline(t, ks):
-    """Catmull-Rom (non-uniform tangents) through (t, x, y, log z): continuous velocity, never stops."""
-    ts = [k[0] for k in ks]
-    vs = [(k[1], k[2], math.log(k[3])) for k in ks]
-    i = max(0, min(len(ks) - 2, next((j for j in range(len(ts) - 1) if ts[j] <= t < ts[j + 1]), len(ts) - 2)))
-
-    def tan(j):
-        a, b = max(0, j - 1), min(len(ks) - 1, j + 1)
-        return [(vs[b][c] - vs[a][c]) / (ts[b] - ts[a]) for c in range(3)]
-    t0, t1 = ts[i], ts[i + 1]
-    h = t1 - t0
-    s = min(1.0, max(0.0, (t - t0) / h))
-    m0, m1 = tan(i), tan(i + 1)
-    h00, h10, h01, h11 = 2 * s**3 - 3 * s**2 + 1, s**3 - 2 * s**2 + s, -2 * s**3 + 3 * s**2, s**3 - s**2
-    out = [h00 * vs[i][c] + h10 * h * m0[c] + h01 * vs[i + 1][c] + h11 * h * m1[c] for c in range(3)]
-    return out[0], out[1], math.exp(out[2])
+    """Eased move between consecutive keys (zoom in log space), plus a slow drift so it is never still."""
+    for i in range(len(ks) - 1):
+        if ks[i][0] <= t <= ks[i + 1][0] or i == len(ks) - 2:
+            break
+    t0, x0, y0, z0 = ks[i]
+    t1, x1, y1, z1 = ks[i + 1]
+    u = min(1.0, max(0.0, (t - t0) / (t1 - t0)))
+    u = 0.5 - 0.5 * math.cos(math.pi * u)
+    z = math.exp(math.log(z0) + (math.log(z1) - math.log(z0)) * u)
+    return x0 + (x1 - x0) * u + 6 * math.sin(t * 0.7), y0 + (y1 - y0) * u + 4 * math.sin(t * 0.5 + 1), z
 
 
 def camera(t):
     x, y, z = _spline(t, CAM_KEYS)
-    r = 0.4 * math.sin(t * 0.9)
+    r = 0.2 * math.sin(t * 0.6)
     if t >= T_HIT:
         dt = t - T_HIT
-        sh = 26 * math.exp(-7 * dt) * math.sin(80 * t)
+        sh = 14 * math.exp(-7 * dt) * math.sin(80 * t)
         x, y, r = x + sh / z, y + 0.6 * sh / z, r + sh * 0.05
         z *= 1 + 0.12 * (snap(dt) - 1) * math.exp(-2 * dt) + 0.06 * (1 - math.exp(-6 * dt)) * math.exp(-1.5 * dt)
     return (x, y, z, r)
