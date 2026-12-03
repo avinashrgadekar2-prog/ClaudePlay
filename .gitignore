@@ -7,3 +7,5 @@ midgley/build/
 midgley/**/__pycache__/
 ravana/build/
 ravana/**/__pycache__/
+vishwaroop/build/
+vishwaroop/**/__pycache__/
