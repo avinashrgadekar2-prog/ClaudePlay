@@ -23,7 +23,7 @@ SHOTS = [("S1", 0, 66), ("S2", 66, 99), ("S3", 99, 132), ("S4", 132, 165), ("S5"
 CAPTIONS = [(0, "He pours poison"), (33, "on his hands,"), (66, "sniffs it"), (99, "for a minute."),
             (132, "Safe, he swears."), (165, "A year earlier,"), (198, "it poisoned him."), (231, "He sold it"),
             (264, "to the world.")]
-CAPTION_Y = {"S1": 1600, "S2": 1640, "S3": 1720, "S4": 1680, "S5": 1640, "S6": 1640}
+CAPTION_Y = {"S1": 1470, "S2": 1600, "S3": 1380, "S4": 1400, "S5": 1470, "S6": 1420}
 
 
 # ------------------------------------------------------------------ motion helpers
@@ -169,7 +169,7 @@ def S1(t, f):
     Mb = chain(mats["near_hand"], Mbl)
     p0 = pt(Mb, *BOTTLE_MOUTH)
     p1 = pt(mats["far_hand"], 0, 50)
-    fx.stream(can, p0, p1, t, width=12 * cam.z / 1.8)
+    fx.stream(can, p0, p1, t, width=21 * cam.z / 1.8)
     fx.wet_glints(can, p1, t, r=34 * cam.z / 1.8)
     layer(can, PR, "press", "table", cam)
     post = dict(whip_in=None, whip_out=("blur", (1, 0)) if t > 2.2 - 3 / FPS else None)
@@ -177,7 +177,7 @@ def S1(t, f):
 
 
 # ------------------------------------------------------------------ S2  "sniffs it"
-SNIFF = dict(bottle_ang=-30, arm_rot=10, wrist=0)
+SNIFF = dict(bottle_ang=12, arm_rot=8, wrist=0)
 def S2(t, f):
     """EXTREME CLOSE-UP. Bottle under the nose, eyes shut, head tips back on a long sniff."""
     u = t / 1.1
@@ -221,9 +221,9 @@ def S3(t, f):
     Mf = cam.M(1.2)
     g = snap(t, 0.18)
     gexpr = pick(t, [(0, "neutral"), (0.18, "shock"), (0.75, "blink"), (0.82, "shock")])
-    gm = ST.gus(can, chain(Mf, T(250, 1290 - 30 * g), R(-4 * g), S(1.05)), expr=gexpr, head_rot=-6 * g, breathe=0.5)
+    gm = ST.gus(can, chain(Mf, T(230, 1450 - 30 * g), R(-4 * g), S(1.05)), expr=gexpr, head_rot=-6 * g, breathe=0.5)
     pexpr = pick(t, [(0, "neutral"), (0.3, "squint"), (0.7, "shock")])
-    ST.pip(can, chain(Mf, T(960, 1350), S(-1.0, 1.0)), expr=pexpr, arm_rot=-28 + 10 * snap(t, 0.7), head_rot=4 * snap(t, 0.7))
+    ST.pip(can, chain(Mf, T(990, 1470), S(-1.0, 1.0)), expr=pexpr, arm_rot=-28 + 10 * snap(t, 0.7), head_rot=4 * snap(t, 0.7))
     if gexpr == "neutral" or t < 0.25:
         fx.smoke(can, gm["cigar"], t, seed=3, n=4, rise=180, size=14, drift=24, rate=0.6)
     else:
@@ -270,10 +270,10 @@ def S4(t, f):
     layer(can, PR, "press", "crowd", cam, dy=40)
     Mf = cam.M(1.15)
     pexpr = pick(t, [(0, "neutral"), (0.38, "squint"), (0.85, "blink"), (0.92, "squint")])
-    pm = ST.pip(can, chain(Mf, T(900, 1600), S(-0.95, 0.95)), expr=pexpr, arm_rot=-28 - 6 * snap(t, 0.4),
+    pm = ST.pip(can, chain(Mf, T(910, 1660), S(-0.95, 0.95)), expr=pexpr, arm_rot=-28 - 6 * snap(t, 0.4),
                 breathe=0.5 + 0.5 * math.sin(t * 4))
     gexpr = pick(t, [(0, "grimace"), (0.5, "neutral"), (0.8, "blink"), (0.86, "neutral")])
-    gm = ST.gus(can, chain(Mf, T(240, 1610), S(0.95)), expr=gexpr, pencil=t * 3, breathe=0.5 + 0.5 * math.sin(t * 3.4))
+    gm = ST.gus(can, chain(Mf, T(230, 1680), S(0.95)), expr=gexpr, pencil=t * 3, breathe=0.5 + 0.5 * math.sin(t * 3.4))
     if gexpr != "grimace":
         fx.smoke(can, gm["cigar"], t, seed=5, n=4, rise=180, size=13, drift=20, rate=0.6)
     fx.flash_burst(can, pm["flash"], (t - 0.42) / 0.45)

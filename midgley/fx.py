@@ -39,14 +39,17 @@ def stream(can, p0, p1, t, width=13, seed=1):
         wob = nz(u * 3 + t * 9) * 5 * math.sin(math.pi * u)
         pts.append(p0 + d * u + n * wob)
     body = [ink(pts, w=width, col=C.LILAC_L, op=0.9, seed=seed, taper=(0.05, 0.05), press=0.2, wob=0.4)]
-    body.append(ink([q + n * width * 0.25 for q in pts], w=3, col=C.LILAC_D, op=0.8, seed=seed + 1, taper=(0.1, 0.4)))
+    body.append(ink([q + n * width * 0.25 for q in pts], w=max(3, width * 0.22), col=C.LILAC_D, op=0.8, seed=seed + 1,
+                    taper=(0.1, 0.4)))
+    body.append(ink([q - n * width * 0.15 for q in pts], w=max(2, width * 0.12), col=C.GLINT, op=0.9, seed=seed + 3,
+                    taper=(0.3, 0.5)))
     body.append(ink([q - n * width * 0.55 for q in pts], w=2.0, col=FINE, op=0.6, seed=seed + 2, taper=(0.2, 0.3)))
     rng = RNG(int(t * 30) + seed)
     for k in range(7):
         a = math.radians(rng.uniform(-170, -10))
         r = rng.uniform(14, 46)
         q = p1 + np.array([math.cos(a), math.sin(a)]) * r
-        rr = rng.uniform(3, 6.5)
+        rr = rng.uniform(3, 6.5) * max(1.0, width / 13)
         drop = np.array([q + [0, -rr * 1.3], q + [rr, 0], q + [0, rr], q + [-rr, 0]])
         body.append(blob(drop, C.LILAC_L, jit=0.2, seed=k))
         body.append(outline(drop, w=1.6, seed=k + 9, breaks=1))
