@@ -68,14 +68,6 @@ def earth():
                                    seed=pen.s()),
                               ticks([(x, 1000 + (x % 70)) for x in range(-200, 1300, 45)], length=8, angle=0, seed=pen.s())]))
     out.append(ink(rim[::3], w=4.2, seed=pen.s(), taper=(0.02, 0.02)))
-    # a line of tiny cars along the curve, headlights glinting, nose to tail
-    rng = RNG(5)
-    for i, a in enumerate(np.linspace(math.radians(196), math.radians(344), 26)):
-        r = EARTH_R + 2
-        x, y = EARTH_C[0] + math.cos(a) * r, EARTH_C[1] + math.sin(a) * r
-        rot = math.degrees(a) + 90
-        car = car_svg(i)
-        out.append(f'<g transform="translate({x:.1f},{y:.1f}) rotate({rot:.1f}) scale(0.55)">{car}</g>')
     return "".join(out)
 
 
