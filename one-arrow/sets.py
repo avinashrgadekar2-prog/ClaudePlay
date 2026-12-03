@@ -16,6 +16,8 @@ from palette import (COBALT, SKIN, SKIN_SH, CREAM, GOLD, RED, NIGHT_SKY, NIGHT_S
 
 SW, SH = 2400, 1920
 HORIZON = 1180
+TOP, BOT = -1300, 2800     # world extends above and below the frame-height band so wide shots never run out
+FLAMES = []                # tower flame sockets, registered while drawing the static back layer
 
 
 def tones(mode):
@@ -30,7 +32,7 @@ def tones(mode):
 # ---------------------------------------------------------------- sky
 def sky(mode="night", t=0.0):
     T = tones(mode)
-    o = [poly([(0, 0), (SW, 0), (SW, SH), (0, SH)], T["sky"])]
+    o = [poly([(0, TOP), (SW, TOP), (SW, SH), (0, SH)], T["sky"])]
     # a hard diagonal band of lighter sky (two flat tones)
     o.append(poly([(0, 520), (SW, 180), (SW, 900), (0, 1240)], T["sky2"]))
     if mode == "night":
@@ -42,7 +44,7 @@ def sky(mode="night", t=0.0):
         o.append(fill(ellipse_pts(mx - 26, my + 28, 14, 10, 8), mix(CREAM, COBALT, 0.12), "moonm2", jit=0.5))
         r = rng("stars")
         for i in range(40):
-            x, y = r.uniform(0, SW), r.uniform(0, 900)
+            x, y = r.uniform(0, SW), r.uniform(TOP, 900)
             tw = 0.5 + 0.5 * math.sin(t * 3 + i)
             o.append(disc(x, y, 1.6 + tw * 1.4, CREAM, 0.5 + 0.4 * tw))
     else:
@@ -143,7 +145,9 @@ def tower(x, w, h, base, T, key, dome="stupa", burning=False, t=0.0):
     o.append(ink([(cx, dm[2][1] + 4), (cx, dm[2][1] - 34)], w=3, key=key + "fin", taper=0.4))
     o.append(disc(cx, dm[2][1] - 36, 5, GOLD))
     if burning:
-        o.append(flame(cx, ty + 4, tw * 1.4, tw * 1.3, t, key + "fl"))
+        FLAMES.append((cx, ty + 4, tw * 1.4, tw * 1.3, key + "fl"))
+        if t is not None:
+            o.append(flame(cx, ty + 4, tw * 1.4, tw * 1.3, t, key + "fl"))
     return "".join(o)
 
 
@@ -156,7 +160,7 @@ def back(mode="night", t=0.0):
     o.append(fill(hill, T["far"], "hill", jit=2))
     o.append(ink(hill[:7], w=2.4, key="hillo", col=FINE, op=0.6))
     # smoke behind the towers
-    if mode == "night":
+    if mode == "night" and t is not None:
         for i, cx in enumerate((520, 1180, 1880)):
             o.append(smoke(cx, HORIZON - 400, t, f"sm{i}", T["smoke"], 1.1))
     # the wall
@@ -179,7 +183,9 @@ def back(mode="night", t=0.0):
     for i, (x, w, h, dm, burn) in enumerate(spec):
         o.append(tower(x, w, h, HORIZON - 100, T, f"tw{i}", dm, burn and mode == "night", t))
     # fire along the wall top
-    if mode == "night":
+    if t is None:
+        pass
+    elif mode == "night":
         for i, x in enumerate((360, 980, 1640, 2240)):
             o.append(flame(x, HORIZON - 156, 90, 110, t, f"wf{i}"))
     else:
@@ -206,7 +212,7 @@ def banner(x, base, h, t, key, col, T):
 def mid(mode="night", t=0.0):
     T = tones(mode)
     o = []
-    ground = [(0, HORIZON + 20), (SW, HORIZON + 20), (SW, SH), (0, SH)]
+    ground = [(0, HORIZON + 20), (SW, HORIZON + 20), (SW, BOT), (0, BOT)]
     o.append(poly(ground, T["ground_lit"]))
     # hard diagonal shadow bands across the field
     o.append(poly([(-100, HORIZON + 20), (900, HORIZON + 20), (300, SH), (-100, SH)], T["ground_sh"]))
@@ -229,8 +235,9 @@ def mid(mode="night", t=0.0):
         tipx, tipy = x + math.sin(a) * 260, HORIZON + 120 - math.cos(a) * 260
         o.append(shape([(tipx - 8, tipy), (tipx + math.sin(a) * 40, tipy - math.cos(a) * 40), (tipx + 8, tipy)],
                        CREAM, f"sprt{i}", w=2.4))
-    o.append(banner(1500, HORIZON + 140, 300, t, "ban1", RED, T))
-    o.append(banner(150, HORIZON + 260, 320, t + 1, "ban2", COBALT if mode == "dawn" else GOLD, T))
+    if t is not None:
+        o.append(banner(1500, HORIZON + 140, 300, t, "ban1", RED, T))
+        o.append(banner(150, HORIZON + 260, 320, t + 1, "ban2", COBALT if mode == "dawn" else GOLD, T))
     # rocks with broken lines and cracks
     for i, (x, y, s) in enumerate(((1200, HORIZON + 240, 1.0), (2150, HORIZON + 300, 1.3), (640, HORIZON + 420, 0.8))):
         rk = [(x - 90 * s, y), (x - 60 * s, y - 70 * s), (x + 10 * s, y - 96 * s), (x + 90 * s, y - 50 * s),
@@ -241,7 +248,7 @@ def mid(mode="night", t=0.0):
         o.append(outline(rk, 3.2, f"rko{i}"))
         o.append(crack(x - 20 * s, y - 70 * s, 1.2, 60 * s, f"rkc{i}", w=2.2, depth=1))
     # embers rising
-    if mode == "night":
+    if mode == "night" and t is not None:
         r = rng("emb")
         for i in range(36):
             ph = r.uniform(0, 1)
@@ -258,6 +265,7 @@ def fg(mode="night", t=0.0):
     # dark foreground mound with grass tufts, framing the bottom of the frame
     md = [(0, SH - 260), (500, SH - 330), (900, SH - 250), (1500, SH - 300), (2000, SH - 230), (SW, SH - 290),
           (SW, SH), (0, SH)]
+    o.append(poly([(0, SH - 40), (SW, SH - 40), (SW, BOT), (0, BOT)], T["shade"]))
     o.append(fill(md, T["shade"], "fgm", jit=2))
     o.append(poly([(0, SH - 200), (600, SH - 290), (420, SH), (0, SH)], mix(T["shade"], INK, 0.25)))
     o.append(outline(md[:6] + [(SW, SH + 40), (0, SH + 40)], 3.4, "fgmo"))
@@ -271,3 +279,87 @@ def fg(mode="night", t=0.0):
             o.append(ink([(x + j * 4, y), (x + j * 4 + math.cos(a) * 30 + sway, y + math.sin(a) * 36)], w=2.6,
                          key=f"tf{i}{j}", taper=0.6))
     return "".join(o)
+
+
+# ================================================================ layered API used by the shot engine
+# Static parts are rasterised once per mode; animated parts are redrawn per frame as vectors.
+def sky_static(mode):
+    T = tones(mode)
+    o = [poly([(0, TOP), (SW, TOP), (SW, SH), (0, SH)], T["sky"])]
+    o.append(poly([(0, 520), (SW, 180), (SW, 900), (0, 1240)], T["sky2"]))
+    if mode == "night":
+        mx, my = 1640, 330
+        o.append('<filter id="halo" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="46"/></filter>')
+        o.append(f'<g filter="url(#halo)">{disc(mx, my, 190, CREAM, 0.38)}</g>')
+        o.append(shape(ellipse_pts(mx, my, 84, 84, 18), CREAM, "moon", w=3.4))
+        o.append(fill(ellipse_pts(mx + 22, my - 8, 24, 18, 10), mix(CREAM, COBALT, 0.12), "moonm1", jit=0.6))
+        o.append(fill(ellipse_pts(mx - 26, my + 28, 14, 10, 8), mix(CREAM, COBALT, 0.12), "moonm2", jit=0.5))
+    else:
+        sx, sy = 700, 1080
+        o.append('<filter id="halo" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="60"/></filter>')
+        o.append(f'<g filter="url(#halo)">{disc(sx, sy, 260, CREAM, 0.7)}</g>')
+        o.append(shape(ellipse_pts(sx, sy, 96, 96, 18), mix(CREAM, GOLD, 0.35), "sun", w=3.2))
+    return "".join(o)
+
+
+def sky_anim(mode, t):
+    o = []
+    if mode == "night":
+        r = rng("stars")
+        for i in range(40):
+            x, y = r.uniform(0, SW), r.uniform(TOP, 900)
+            tw = 0.5 + 0.5 * math.sin(t * 3 + i)
+            o.append(disc(x, y, 1.6 + tw * 1.4, CREAM, 0.5 + 0.4 * tw))
+    for i in range(5):
+        bx = (300 + i * 170 + t * 60) % (SW + 200) - 100
+        by = 600 + (i % 3) * 70 + math.sin(t * 2 + i) * 14
+        fl = math.sin(t * 9 + i * 1.7) * 9
+        o.append(ink([(bx - 16, by - fl), (bx - 6, by - 4), (bx, by + 2), (bx + 6, by - 4), (bx + 16, by - fl)],
+                     w=2.6, key=f"bird{i}", taper=0.35))
+    return "".join(o)
+
+
+def back_smoke(mode, t):
+    T = tones(mode)
+    if mode == "night":
+        return "".join(smoke(cx, HORIZON - 400, t, f"sm{i}", T["smoke"], 1.1) for i, cx in enumerate((520, 1180, 1880)))
+    return "".join(smoke(cx, HORIZON - 300, t * 0.4, f"sm{i}", T["smoke"], 0.6) for i, cx in enumerate((520, 1180, 1880)))
+
+
+def back_static(mode):
+    """Back layer without smoke or flames (t=None keeps the towers' flames out)."""
+    FLAMES.clear()
+    s = back(mode, None)
+    return s
+
+
+def back_flames(mode, t):
+    if mode != "night":
+        return ""
+    o = [flame(cx, b, h, w, t, k) for (cx, b, h, w, k) in FLAMES]
+    for i, x in enumerate((360, 980, 1640, 2240)):
+        o.append(flame(x, HORIZON - 156, 90, 110, t, f"wf{i}"))
+    return "".join(o)
+
+
+def mid_static(mode):
+    return mid(mode, None)
+
+
+def mid_anim(mode, t):
+    T = tones(mode)
+    o = [banner(1500, HORIZON + 140, 300, t, "ban1", RED, T),
+         banner(150, HORIZON + 260, 320, t + 1, "ban2", COBALT if mode == "dawn" else GOLD, T)]
+    if mode == "night":
+        r = rng("emb")
+        for i in range(36):
+            ph = r.uniform(0, 1)
+            u = (t * 0.25 + ph) % 1
+            x = r.uniform(0, SW) + math.sin(t * 2 + i) * 30
+            y = HORIZON + 300 - u * 900
+            o.append(disc(x, y, 3.4 + 3 * (1 - u), GOLD if i % 3 else WHITE, 0.95 * (1 - u * 0.7)))
+    return "".join(o)
+
+
+def fg_static(mode):
+    return fg(mode, 0.0)

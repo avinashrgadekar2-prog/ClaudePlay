@@ -10,6 +10,7 @@ import zlib
 import numpy as np
 
 INK = "#170b08"     # warm sepia-black
+LINE = [1.0]        # global line-weight multiplier, set per part so screen width stays 3-5 px
 FINE = "#4d140a"    # finest strokes, dark red, slightly see-through
 
 
@@ -68,6 +69,7 @@ def ink(pts, w=4.0, key="ink", taper=0.22, wob=0.7, col=INK, op=1.0, press=0.35,
         tip=0.06, start_blunt=False):
     """A dip-pen stroke: Catmull-Rom path, pressure swell, pointed ends, slight wobble."""
     r = rng(key)
+    w = w * LINE[0]
     P, L = resample(catmull(pts, closed), 2.0)
     if L < 1.0 or len(P) < 3:
         return ""
