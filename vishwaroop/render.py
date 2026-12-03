@@ -100,7 +100,7 @@ def render_all(names=None):
     with open(lst, "w") as fh:
         for m in mp4s:
             fh.write(f"file '{m}'\n")
-    final = os.path.join(OUT, "ravana_test_10s.mp4")
+    final = os.path.join(OUT, "vishwaroop_test_10s.mp4")
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy",
                     "-movflags", "+faststart", final], check=True)
     return final
