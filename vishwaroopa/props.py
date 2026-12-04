@@ -307,3 +307,76 @@ def banner(x, y, h, t, key, col, still=False):
         bot.append((x + 2 + u * 120, y - h + 70 * (1 - u) + wv + u * 8))
     o.append(shape(top + bot[::-1], col, key + "f", w=2.6, parts=1, jit=0.4))
     return "".join(o)
+
+
+# ====================================================================== new cast and props (director's pass)
+def conch(key="pj"):
+    """Panchajanya, Krishna's white conch. Origin at the mouthpiece; the bell opens toward +x."""
+    o = []
+    body = [(0, -6), (18, -16), (46, -26), (78, -30), (96, -18), (100, 4), (88, 22), (60, 26), (30, 16), (6, 8)]
+    o.append(shape(body, PALE, key + "b", w=3))
+    o.append(fill([(30, 14), (60, 24), (88, 20), (92, 8), (60, 12)], mix(PALE, SHADE, 0.45), key + "s", jit=0.4))
+    for i, x in enumerate((24, 44, 64)):
+        o.append(fine([(x, -18 - i * 3), (x + 8, 0), (x + 2, 16 + i * 2)], w=1.6, key=f"{key}r{i}", op=0.6))
+    o.append(shape([(84, -26), (104, -34), (108, 10), (92, 24)], mix(PALE, GOLD, 0.25), key + "lip", w=2.6))
+    o.append(shape([(0, -8), (10, -10), (10, 8), (0, 8)], GOLD, key + "m", w=2))
+    return "".join(o)
+
+
+def prince(key="dur", arm=0.0, blink=False, sneer=0.0):
+    """Duryodhana on foot: blue and gold armour, tall crown, black hair and moustache, gold mace on the shoulder.
+    ~760 tall, origin at the feet, facing +x (toward the Pandavas when mirrored)."""
+    o = []
+    # legs, armour, sash
+    for s in (-1, 1):
+        o.append(shape([(s * 14, -330), (s * 64, -330), (s * 58, -20), (s * 18, -20)], mix(BLUE, SHADE, 0.3),
+                       f"{key}lg{s}", w=3.4))
+        o.append(shape([(s * 10, -30), (s * 66, -30), (s * 72, 0), (s * 6, 0)], GOLD, f"{key}ft{s}", w=3))
+    o.append(shape([(-96, -640), (96, -640), (84, -330), (-84, -330)], BLUE, key + "ar", w=4.4, parts=3))
+    o.append(poly([(10, -630), (90, -630), (80, -340), (30, -340)], mix(BLUE, INK, 0.25), 0.8))
+    o.append(shape([(-70, -620), (70, -620), (60, -470), (0, -440), (-60, -470)], GOLD, key + "bp", w=3.4))
+    o.append(medallion(0, -540, 30, key + "bm", CRIMSON, petals=8))
+    o.append(shape([(-90, -400), (90, -400), (92, -360), (-92, -360)], CRIMSON, key + "sh", w=3))
+    o.append(dash_row([(-84, -380), (84, -380)], key + "shd", dash=7, gap=5, w=2, col=GOLD))
+    # back arm hangs; the front fist grips a gold mace planted beside him
+    o.append(shape([(-96, -630), (-124, -600), (-128, -400), (-100, -396), (-94, -560)], BLUE, key + "ab", w=3))
+    o.append(shape(ellipse_pts(-114, -384, 18, 20, 10), SKIN, key + "hb", w=2.6))
+    mx = 150 + arm * 10
+    o.append(shape([(mx - 7, 0), (mx + 7, 0), (mx + 7, -650), (mx - 7, -650)], mix(GOLD, CRIMSON, 0.4), key + "mh", w=3))
+    o.append(shape(ellipse_pts(mx, -710, 58, 64, 20), GOLD, key + "mx", w=4))
+    for i in range(6):
+        a_ = math.radians(-180 + i * 36)
+        o.append(shape([(mx + math.cos(a_ - 0.15) * 56, -710 + math.sin(a_ - 0.15) * 62),
+                        (mx + math.cos(a_) * 82, -710 + math.sin(a_) * 88),
+                        (mx + math.cos(a_ + 0.15) * 56, -710 + math.sin(a_ + 0.15) * 62)], GOLD, f"{key}ms{i}", w=2))
+    o.append(fill(ellipse_pts(mx + 18, -690, 26, 34, 12), mix(GOLD, CRIMSON, 0.3), key + "mxs", jit=0.3))
+    o.append(glint(mx - 20, -736, 12, key + "mg"))
+    o.append(shape([(66, -636), (98, -630), (mx + 4, -446), (mx - 26, -436)], BLUE, key + "af", w=3.2))
+    o.append(shape(ellipse_pts(mx - 4, -430, 22, 22, 10), SKIN, key + "hf", w=2.6))
+    o.append(fine([(mx - 20, -436), (mx + 14, -434)], w=1.6, key=key + "hk"))
+    # head
+    hx, hy = 0, -660
+    o.append(g(shape([(-18, -12), (18, -12), (18, 16), (-18, 16)], SKIN, key + "nk", w=2.6), hx, hy))
+    hair = [(-46, -100), (-58, -40), (-56, 20), (-30, 30), (-30, -60), (30, -60), (34, 10), (52, 10), (54, -60), (44, -104)]
+    o.append(g(shape(hair, HAIR, key + "hr", w=3), hx, hy))
+    face = [(-38, -100), (-44, -70), (-40, -40), (-18, -18), (18, -18), (40, -40), (46, -70), (40, -100), (0, -110)]
+    o.append(g(shape(face, SKIN, key + "fc", w=3.6), hx, hy))
+    o.append(g(fill([(-40, -46), (-22, -24), (-30, -50)], SKIN_SH, key + "jw", jit=0.3), hx, hy))
+    if blink:
+        o.append(g(ink([(-26, -70), (-10, -68)], w=2.6, key=key + "e1") + ink([(8, -68), (24, -70)], w=2.6,
+                                                                              key=key + "e2"), hx, hy))
+    else:
+        o.append(g(eye(-16, -70, 9, key + "e1", open_=0.55, look=(0.9, 0), slant=0.12) +
+                   eye(16, -70, 8, key + "e2", open_=0.55, look=(0.9, 0), slant=0.12), hx, hy))
+    o.append(g(ink([(-30, -84), (-8, -78)], w=4.4, key=key + "b1") + ink([(6, -78), (30, -88)], w=4.4, key=key + "b2"),
+               hx, hy))
+    o.append(g(ink([(2, -76), (8, -56), (0, -52)], w=2.4, key=key + "ns"), hx, hy))
+    o.append(g(ink([(-24, -44), (-8, -46), (0, -42), (8, -46), (28, -52 - 6 * sneer)], w=4, key=key + "ms", col=HAIR),
+               hx, hy))
+    o.append(g(ink([(-8, -34), (6, -33), (16, -36 - 4 * sneer)], w=2.6, key=key + "mo"), hx, hy))
+    crown = [(-44, -100), (-40, -150), (-22, -190), (0, -230), (22, -190), (40, -150), (44, -100)]
+    o.append(g(shape(crown, GOLD, key + "cr", w=3.4), hx, hy))
+    o.append(g(shape([(-46, -112), (46, -112), (46, -96), (-46, -96)], GOLD, key + "cb", w=3), hx, hy))
+    o.append(g(shape(ellipse_pts(0, -150, 10, 12, 8), BLUE, key + "gm", w=2.4), hx, hy))
+    o.append(g(glint(-12, -200, 8, key + "cg"), hx, hy))
+    return "".join(o)

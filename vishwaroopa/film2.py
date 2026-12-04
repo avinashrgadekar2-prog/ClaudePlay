@@ -35,6 +35,7 @@ import world as Wd
 import cosmic as V
 import engine as E
 import film as Fm          # reuses the acting (state machines) and the drawing caches
+import direction as Dn     # the director's breakdown: shots and light for every scene
 from engine import ease, glide, pick, lw_for
 from palette import (INK, BLUE, SKIN, PALE, GOLD, CRIMSON, WHITE, DAY_SKY, SHADE, SHADE_DK, SAND, DUST, COSMOS,
                      COSMOS_HI, FIRE, mix)
@@ -154,7 +155,7 @@ def zfill(name, scale):
 
 # ====================================================================== the chariot with its two riders
 def chariot(tp, *, a_over=None, k_over=None, k_op=None, k_face=None, gallop=0.0, wheel_rot=0.0, w=None,
-            frozen=False, bow_rest=True):
+            frozen=False, bow_rest=True, conch=0.0):
     """Chariot + riders + team in chariot-local coords (origin = Arjuna's floor line x=0). Returns (svg, info).
     tp is story time for the acting state machines; info maps head-local points to chariot coords."""
     w = tp if w is None else w
@@ -170,6 +171,12 @@ def chariot(tp, *, a_over=None, k_over=None, k_op=None, k_face=None, gallop=0.0,
         kop = k_op
     if k_face is not None:
         face = k_face
+    if conch > 0:          # Krishna lifts Panchajanya to his lips
+        tgt = F.ik(C.SH_F, (58, -732), C.UA, C.FA, 1)
+        k_s["af"] = tuple(lerp(a_, b_, conch) for a_, b_ in zip(k_s["af"], tgt))
+        k_s["hf"] = "grip"
+        if conch > 0.9:
+            k_s["expr"] = "blink"
     fig_k, kwf, kwb = F.krishna(**k_s)
     ch = [P.chariot_back(flag_t=q(w, 1 / 30), still=frozen)]
     ch.append(g(fig_a, A0[0], A0[1] + dy, lean, 1))
@@ -177,6 +184,8 @@ def chariot(tp, *, a_over=None, k_over=None, k_op=None, k_face=None, gallop=0.0,
     if kop > 0.01:
         kf = g(fig_k, 0, 0, 0, 1, sx=fsx)
         kf = f'<g transform="translate({K0[0]},{K0[1]})"{f" opacity={chr(34)}{kop:.3f}{chr(34)}" if kop < 1 else ""}>{kf}</g>'
+        if conch > 0.05:
+            kf += f'<g transform="translate({K0[0]},{K0[1]})">{g(P.conch(), kwf[0] - 54, kwf[1] - 4, -8)}</g>'
         ch.append(kf)
     if not a_s["bow"] and bow_rest:
         _, wf0, _ = F.arjuna(**dict(a_s, af=(-8, -44), bow=False))
@@ -223,7 +232,8 @@ def chariot(tp, *, a_over=None, k_over=None, k_op=None, k_face=None, gallop=0.0,
         """Point in Gandiva-local coords (before its own -(bend-4) shift) -> chariot coords."""
         return tf(tf((p[0] - 60, p[1]), grip[0], grip[1], 0), A0[0], A0[1] + dy, lean)
 
-    return "".join(ch), dict(a_pt=a_pt, k_pt=k_pt, fore_pt=fore_pt, dy=dy, a_s=a_s, face=face, over_bow=over_bow,
+    bell = (K0[0] + kwf[0] + 50, K0[1] + kwf[1] - 14)
+    return "".join(ch), dict(a_pt=a_pt, k_pt=k_pt, fore_pt=fore_pt, dy=dy, a_s=a_s, face=face, over_bow=over_bow, bell=bell,
                              bow_pt=bow_pt, grip=grip, lean=lean)
 
 
@@ -481,9 +491,14 @@ def sA(t):
         mid += Wd.sound_rings(x, y - 120, t - (3.7 + 0.12 * i), f"cn{i}", s=0.8)
     bg.append(("mid", mid))
     cx = Fm.chariot_x(t)
+    cn = ease((t - 3.0) / 0.5) * (1 - ease((t - 4.5) / 0.4))
     with E.line_weight(CS * z):
-        svg, _ = chariot(t, gallop=Fm.gallop(t), wheel_rot=-(cx - 760) / (P.WHEEL_R * CS) * 57.3)
+        svg, info = chariot(t, gallop=Fm.gallop(t), wheel_rot=-(cx - 760) / (P.WHEEL_R * CS) * 57.3, conch=cn)
     chars = place(svg, cx, CY, CS) + Fm.dust_trail(t)
+    bx, by = cx + CS * info["bell"][0], CY + CS * info["bell"][1]
+    with E.line_weight(z):
+        chars += Wd.sound_rings(bx, by, (t - 3.55) * 0.7, "pj", s=0.7)
+        chars += Wd.sound_rings(bx, by, (t - 3.85) * 0.7, "pj2", s=0.9)
     if t > 6.0:
         with E.line_weight(z):
             chars += dust_cloud(DUST_A[0], DUST_A[1], 1250 * clamp((t - 6.0) / 1.4) ** 1.6, "dca", t)
@@ -626,7 +641,8 @@ def c_ground():
 
 
 DRONA_CH = (1400.0, 0.0)                # Drona's chariot (mirrored: it faces the Pandavas, to the left)
-BHISHMA = (-200.0, 0.0)
+BHISHMA = (-350.0, 0.0)
+DURYODHANA = (250.0, 0.0)
 CAM_C = [
     (11.5, (1150, -650, 0.6, 0.0)),      # seen through the spokes of Arjuna's wheel
     (12.8, (1330, -780, 0.95, 0.0)),
@@ -671,6 +687,10 @@ def sC(t):
     blink_b = (t % 3.3) > 3.18 and 14.0 < t < 16.0
     el = g(_drona_chariot(q(t, 1 / 30), lw_for(z)), DRONA_CH[0], DRONA_CH[1], 0, 1, sx=-1)
     with E.line_weight(z):
+        sneer = round(ease((t - 14.5) / 0.4), 2)
+        blink_y = ((t + 0.7) % 2.9) > 2.78
+        el += g(P.prince("durC", blink=blink_y, sneer=sneer), DURYODHANA[0], DURYODHANA[1],
+                math.sin(t * 1.1) * 0.6, 1.0, sx=-1.0)
         el += g(P.elder("bhishma", "eldC", arm=round(c_arm(t), 3), blink=blink_b), BHISHMA[0], BHISHMA[1], sway, 1.0)
     fg = [("chars", el), ("chars", Wd.motes(t, region=(-800, -1400, 1600, 200), n=40, key="mc"))]
     return bg, fg, cam, blur_for(z, 4, 1.3), REF_C
@@ -1103,6 +1123,75 @@ def j_flash(t):
     return 0.18 * ease((tp - 63.8) / 0.2) * math.exp(-10 * max(0.0, tp - 64.0))
 
 
+# ====================================================================== the director's cameras
+CAM_A, CAM_B, CAM_C, CAM_D, CAM_E = (Dn.cam_keys(k) for k in "ABCDE")
+CAM_F, CAM_G, CAM_H, CAM_I, CAM_J = (Dn.cam_keys(k) for k in "FGHIJ")
+DUST_A = Dn.SCENES["A"]["shots"][-1][1]
+
+
+# ====================================================================== the director's light
+_LKEYS = "ABCDEFGHIJ"
+
+
+def _lvec(k):
+    L = Dn.light(k)
+    hx = lambda c: np.array([int(c[i:i + 2], 16) for i in (1, 3, 5)], np.float32) / 255.0
+    return dict(src=np.array(L["src"], np.float32), key=hx(L["key"]), key_amt=L["key_amt"], shadow=hx(L["shadow"]),
+                shadow_amt=L["shadow_amt"], temp=np.array(L["temp"], np.float32), desat=L["desat"], glow=L["glow"],
+                shafts=L["shafts"])
+
+
+def light_at(t, blend=0.6):
+    """Scene light, eased across each seam so both sides of a handover share the same light."""
+    starts = [t0 for t0, _ in SCENES]
+    i = max(j for j, t0 in enumerate(starts) if t >= t0 or j == 0)
+    cur = _lvec(_LKEYS[i])
+    if i + 1 < len(starts) and t > starts[i + 1] - blend:
+        w = 0.5 * ease((t - (starts[i + 1] - blend)) / blend)
+        nxt = _lvec(_LKEYS[i + 1])
+        return {k: cur[k] * (1 - w) + nxt[k] * w for k in cur}
+    if i > 0 and t < starts[i] + blend:
+        w = 0.5 + 0.5 * ease((t - starts[i]) / blend)
+        prv = _lvec(_LKEYS[i - 1])
+        return {k: prv[k] * (1 - w) + cur[k] * w for k in cur}
+    return cur
+
+
+_YY, _XX = np.mgrid[0:H, 0:W].astype(np.float32)
+_YY /= H
+_XX /= W
+
+
+def light_pass(img, t):
+    from scipy.ndimage import gaussian_filter
+    p = light_at(t)
+    a = np.asarray(img, np.float32) / 255.0
+    sx, sy = p["src"]
+    dx, dy = (_XX - sx) * (W / H), _YY - sy
+    d = np.sqrt(dx * dx + dy * dy)
+    k = np.clip(1 - d / 1.15, 0, 1) ** 1.5
+    sh = np.clip((d - 0.45) / 0.9, 0, 1)
+    a = 1 - (1 - a) * (1 - (p["key"] * p["key_amt"]) * k[..., None])
+    a = a * (1 - p["shadow_amt"] * sh[..., None] * (1 - p["shadow"]))
+    if p["shafts"] > 0.005:
+        th = np.arctan2(dy, dx)
+        b = (0.5 + 0.5 * np.sin(th * 23 + math.sin(t * 0.35) * 1.5)) * (0.5 + 0.5 * np.sin(th * 37 - t * 0.2))
+        b = b ** 2 * np.clip(1 - d / 1.3, 0, 1) ** 2
+        a = 1 - (1 - a) * (1 - (p["key"] * p["shafts"] * 0.45) * b[..., None])
+    a = a * p["temp"]
+    if p["desat"] > 0.005:
+        lum = (a * np.array([0.3, 0.59, 0.11], np.float32)).sum(2, keepdims=True)
+        a = a + (lum - a) * p["desat"]
+    if p["glow"] > 0.005:
+        small = a[::4, ::4]
+        lum = small.mean(2)
+        br = np.clip((lum - 0.68) / 0.32, 0, 1)
+        br = gaussian_filter(br, 10)
+        br = np.asarray(Image.fromarray(br).resize((W, H), Image.BILINEAR), np.float32)
+        a = a + p["glow"] * br[..., None] * p["key"]
+    return Image.fromarray((a.clip(0, 1) * 255 + 0.5).astype(np.uint8))
+
+
 # ====================================================================== the reel
 SCENES = [(0.0, sA), (7.4, sB), (12.8, sC), (17.8, sD), (23.6, sE), (35.4, sF), (40.4, sG), (49.2, sH),
           (55.8, sI), (61.2, sJ)]
@@ -1155,6 +1244,7 @@ def frame(t):
             k = k[..., None]
             img = Image.fromarray((np.asarray(oimg, np.float32) * k + np.asarray(img, np.float32) * (1 - k))
                                   .round().clip(0, 255).astype(np.uint8))
+    img = light_pass(img, t)
     fl = j_flash(t) if t >= 61.2 else 0.0
     if fl > 0.005:
         a = np.asarray(img).astype(np.float32)
