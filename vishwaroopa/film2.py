@@ -448,7 +448,10 @@ def sA(t):
     cx = Fm.chariot_x(t)
     with E.line_weight(CS * z):
         svg, _ = chariot(t, gallop=Fm.gallop(t), wheel_rot=-(cx - 760) / (P.WHEEL_R * CS) * 57.3)
-    chars = place(svg, cx, CY, CS) + Fm.dust_trail(t)
+    dop = 1 - ease((z - 1.6) / 3.0)
+    chars = place(svg, cx, CY, CS)
+    if dop > 0.01:
+        chars += f'<g opacity="{dop:.3f}">{Fm.dust_trail(t)}</g>'
     fg = [("chars", chars)]
     if z < 4:
         fg += [("chars", Wd.motes(t)), ("fg", Wd.fg_dust(t))]
