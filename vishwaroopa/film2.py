@@ -184,6 +184,7 @@ def chariot(tp, *, a_over=None, k_over=None, k_op=None, k_face=None, gallop=0.0,
         lb = Fm.loose_bow(tp, (A0[0] + gp[0], A0[1] + gp[1]))
         if lb:
             ch.append(g(C.gandiva(), lb[0], lb[1], lb[2]))
+    n_front = len(ch)
     ch.append(g(P.team(w, gallop=gallop, wind=0.6, frozen=frozen), 640, 0))
     ch.append(P.chariot_front(wheel_rot=q(wheel_rot, 2)))
     bits = [(640 + 276 + 30 * i, -440 - 26 * i) for i in range(4)]
@@ -213,7 +214,17 @@ def chariot(tp, *, a_over=None, k_over=None, k_op=None, k_face=None, gallop=0.0,
     def fore_pt(p):
         return tf(tf(p, ex, ey, a1 + a2), A0[0], A0[1] + dy, lean)
 
-    return "".join(ch), dict(a_pt=a_pt, k_pt=k_pt, fore_pt=fore_pt, dy=dy, a_s=a_s, face=face)
+    # what is drawn in front of the Gandiva (for looking through the bow): the front arm, Krishna, team, panel
+    uf, ff, _ = F._arm(C.SH_F, a_s["af"], "f", a_s["hf"], C.a_upper, C.a_fore, a_s["breathe"] * 0.5)
+    over_bow = g(uf + ff, A0[0], A0[1] + dy, lean, 1) + "".join(ch[2:3] if kop > 0.01 else []) + "".join(ch[n_front:])
+    grip = F.grip_point(wf, a_s["af"]) if a_s["bow"] else None
+
+    def bow_pt(p):
+        """Point in Gandiva-local coords (before its own -(bend-4) shift) -> chariot coords."""
+        return tf(tf((p[0] - 60, p[1]), grip[0], grip[1], 0), A0[0], A0[1] + dy, lean)
+
+    return "".join(ch), dict(a_pt=a_pt, k_pt=k_pt, fore_pt=fore_pt, dy=dy, a_s=a_s, face=face, over_bow=over_bow,
+                             bow_pt=bow_pt, grip=grip, lean=lean)
 
 
 def place(svg, X, Y, S, sx=1):
@@ -245,7 +256,8 @@ def _ground_bit(i, kind, line):
         kit.LINE[0] = old
 
 
-def ride_ground(t, v, horizon=-150.0, cosmos=False):
+def ride_ground(sdist, v, horizon=-150.0, cosmos=False):
+    t = sdist
     """The ground rushing past under a galloping chariot (chariot-local coords)."""
     lit = mix(SKIN, PALE, 0.15) if cosmos else SAND
     sh = mix(BLUE, INK, 0.1) if cosmos else SHADE
@@ -271,13 +283,15 @@ def puff(x, y, rad, op, key):
     return fill(pts, DUST, key, jit=3, op=round(op, 2)) + fine(pts[8:14], w=2, key=key + "l", op=round(op * 0.6, 2))
 
 
-def ride_dust(t, v, key="rd"):
+def ride_dust(t, v, amt=1.0, key="rd"):
     o = []
+    if amt <= 0.02:
+        return ""
     for i in range(16):
         t0 = math.floor(t / 0.11) * 0.11 - i * 0.11
         dt = t - t0
         rad = (30 + 120 * ease(dt / 1.2)) * (0.8 + 0.4 * ((int(t0 / 0.11) * 37) % 10) / 10)
-        op = max(0.0, 0.75 - dt * 0.45)
+        op = max(0.0, 0.75 - dt * 0.45) * amt
         x0 = (-120 if int(t0 / 0.11) % 2 else 760) - v * 0.55 * dt
         o.append(puff(x0, -30 - 60 * dt, rad, op, f"{key}{int(t0 / 0.11) % 40}"))
     return "".join(o)
@@ -411,33 +425,54 @@ def wipe_layer(t):
     return ""
 
 
+# ====================================================================== helpers for the handovers
+def blur_for(z, amt, z_on=1.5, z_off=4.0):
+    """Background softness for close shots, eased away as the camera dives in (never pops)."""
+    return amt * ease((z - z_on) / 0.8) * (1 - ease((z - z_off) / 4.0))
+
+
+def slide(items, dx):
+    """Swing the set sideways behind the subject (world units; far layers move less on screen)."""
+    if abs(dx) < 0.5:
+        return items
+    return [(k, g(v, dx, 0)) for k, v in items]
+
+
+def dust_cloud(x, y, R, key, t, op=1.0):
+    """A billowing wall of dust: an opaque core with lumpy edges."""
+    if R <= 1:
+        return ""
+    o = [disc(x, y, R, DUST, op)]
+    for i in range(12):
+        a = math.radians(i * 30 + 9 * math.sin(t * 1.3 + i))
+        rr = R * (0.42 + 0.08 * math.sin(i * 2.3))
+        px, py = x + math.cos(a) * R * 0.9, y + math.sin(a) * R * 0.75
+        pts = ellipse_pts(px, py, rr, rr * 0.8, 16)
+        o.append(fill(pts, DUST, f"{key}{i}", jit=2, op=op))
+        o.append(fine(pts[2:9] if math.sin(a) > 0 else pts[9:16], w=3, key=f"{key}l{i}", op=0.45 * op))
+    return "".join(o)
+
+
 # ====================================================================== scene A: Kurukshetra
+DUST_A = (940.0, 930.0)
 CAM_A = [
     (0.0, (1700, -1700, 0.62, 0.0)),
     (2.6, (1350, 250, 0.42, 0.0)),
     (4.4, (1120, 560, 0.52, 0.0)),
     (6.0, (1180, 760, 0.9, 0.0)),
-    (7.4, (1300, 880, 1.0, 0.0)),
+    (7.4, (DUST_A[0], DUST_A[1], 1.25, 0.0)),   # into the dust the chariot leaves behind
 ]
-PUSH_A = (6.0, 7.4)
-ROLL_AB = -100.0
 
 
 def sA(t):
-    cam = drift(glide(t, CAM_A), t)
-    if t >= PUSH_A[0]:
-        cx = Fm.chariot_x(t)
-        hub = (cx + CS * mark("hub")[0][0], CY + CS * mark("hub")[0][1])
-        cam = push(cam, hub, zfill("hub", CS), seam_ease((t - PUSH_A[0]) / (PUSH_A[1] - PUSH_A[0])), ROLL_AB)
+    cam = drift(glide(t, CAM_A), t, 1 - ease((t - 6.6) / 0.6))
     dt = t - 3.75
     if 0 <= dt < 0.8:
         sh = 10 * math.exp(-6 * dt) * math.sin(60 * dt)
         cam = (cam[0] + sh / cam[2], cam[1] + 0.6 * sh / cam[2], cam[2], cam[3])
     z = cam[2]
-    bg = [("sky", Wd.sky("day", t))]
-    if z < 8:
-        bg.append(("back", E.layer_img("day", "back")))
-    mid = E.layer_img("day", "field") if z < 8 else ""
+    bg = [("sky", Wd.sky("day", t)), ("back", E.layer_img("day", "back"))]
+    mid = E.layer_img("day", "field")
     with E.line_weight(0.3 * z):
         mid += Wd.elders(t)
     with E.line_weight(z):
@@ -448,86 +483,117 @@ def sA(t):
     cx = Fm.chariot_x(t)
     with E.line_weight(CS * z):
         svg, _ = chariot(t, gallop=Fm.gallop(t), wheel_rot=-(cx - 760) / (P.WHEEL_R * CS) * 57.3)
-    dop = 1 - ease((z - 1.6) / 3.0)
-    chars = place(svg, cx, CY, CS)
-    if dop > 0.01:
-        chars += f'<g opacity="{dop:.3f}">{Fm.dust_trail(t)}</g>'
-    fg = [("chars", chars)]
-    if z < 4:
-        fg += [("chars", Wd.motes(t)), ("fg", Wd.fg_dust(t))]
+    chars = place(svg, cx, CY, CS) + Fm.dust_trail(t)
+    if t > 6.0:
+        with E.line_weight(z):
+            chars += dust_cloud(DUST_A[0], DUST_A[1], 1250 * clamp((t - 6.0) / 1.4) ** 1.6, "dca", t)
+    fg = [("chars", chars), ("chars", Wd.motes(t)), ("fg", Wd.fg_dust(t))]
     return bg, fg, cam, 0.0, None
 
 
 # ====================================================================== scene B: the ride
 REF_B = (100.0, -700.0)
 V_RIDE = 950.0
+HALT = (9.9, 1.2)            # the chariot reins in between the two armies
+
+
+def ride_s(t):
+    """Distance travelled (chariot-local units) with the halt eased in."""
+    if t <= HALT[0]:
+        return V_RIDE * t
+    x = clamp((t - HALT[0]) / HALT[1])
+    return V_RIDE * (HALT[0] + HALT[1] * (x - x ** 3 + x ** 4 / 2))
+
+
+def ride_gallop(t):
+    return 1 - ease((t - HALT[0]) / HALT[1])
+
+
 CAM_B = [
-    (7.4, (180, -430, 1.3, 0.0)),        # wheel and panel, horses at full gallop
+    (7.4, (180, -430, 1.25, 0.0)),       # out of the dust: wheel and panel, full gallop
     (8.4, (200, -520, 1.35, 0.0)),
     (8.9, (215, -840, 1.9, 0.0)),        # crane up: Krishna at the reins
     (9.7, (205, -850, 2.0, 0.0)),
-    (10.6, (-40, -960, 2.35, -2.0)),     # Arjuna, the archer, heroic and low
-    (11.3, (-30, -985, 2.3, -2.0)),
+    (10.6, (-40, -960, 2.35, 0.0)),      # Arjuna, the archer, heroic and low
+    (11.2, (-30, -975, 2.3, 0.0)),
 ]
-PULL_B = (7.4, 8.5)
-PUSH_B = (11.3, 12.4)
-ROLL_BC = 70.0
-
-
-def flag_mark(flag_t, u=0.68):
-    """A point well inside the waving flag cloth (chariot-local), and its safe radius."""
-    wave = math.sin(u * 5 - flag_t * 7) * 22 * u
-    top = -1300 + wave - u * 10
-    bot = -1300 + 170 * (1 - u * 0.6) + wave + u * 6
-    return (-198 + u * 300, (top + bot) / 2), (bot - top) / 2 - 12
+PORTAL_B = (11.5, 12.8)
 
 
 def b_state(t):
-    a_over = {}
-    if t >= 11.6:
-        a_over = dict(expr="look", head_rot=4.0 * ease((t - 11.6) / 0.3) - 3.0 * (1 - ease((t - 11.6) / 0.3)))
-    return a_over
+    if t >= 11.0:
+        return dict(expr="look", head_rot=4.0 * ease((t - 11.0) / 0.3) - 3.0 * (1 - ease((t - 11.0) / 0.3)))
+    return {}
+
+
+def wheel_gap(rot):
+    """Centre of the spoke gap nearest straight up, for a stopped wheel at rotation rot (deg)."""
+    k = round((-90 - (rot + 15)) / 30)
+    a = math.radians(rot + 15 + 30 * k)
+    cx, cy = P.WHEEL_C
+    return (cx + math.cos(a) * 112, cy + math.sin(a) * 112)
+
+
+def wheel_mask(rot):
+    """White where you can see through the wheel (between hub, rim and spokes)."""
+    cx, cy = P.WHEEL_C
+    R = P.WHEEL_R
+    o = ellipse_pts(cx, cy, R - 34, R - 34, 72)
+    i_ = ellipse_pts(cx, cy, 44, 44, 36)
+    d = ("M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in o) + "Z M" +
+         " L".join(f"{x:.1f},{y:.1f}" for x, y in i_[::-1]) + "Z")
+    m = [f'<path d="{d}" fill="#ffffff" fill-rule="evenodd"/>']
+    for i in range(12):
+        a = math.radians(rot + i * 30)
+        p0 = (cx + math.cos(a) * 30, cy + math.sin(a) * 30)
+        p1 = (cx + math.cos(a) * (R - 20), cy + math.sin(a) * (R - 20))
+        nx, ny = -math.sin(a) * 11, math.cos(a) * 11
+        m.append(poly([(p0[0] + nx, p0[1] + ny), (p1[0] + nx * 1.3, p1[1] + ny * 1.3),
+                       (p1[0] - nx * 1.3, p1[1] - ny * 1.3), (p0[0] - nx, p0[1] - ny)], "#000000"))
+    return "".join(m)
 
 
 def sB(t):
     tp = t
-    wr = -(V_RIDE * t) / P.WHEEL_R * 57.3
+    sdist = ride_s(t)
+    gal = ride_gallop(t)
+    wr = q(-sdist / P.WHEEL_R * 57.3, 2)
     a_over = b_state(t)
     base = drift(glide(t, CAM_B), t)
-    S = 1.0
-    with E.line_weight(S * 2.0):
-        _, info = chariot(tp, a_over=a_over, gallop=1.0, wheel_rot=wr)
-    if t < PULL_B[1]:
-        hub = mark("hub")[0]
-        cam = push(base, hub, zfill("hub", S), 1 - seam_ease((t - PULL_B[0]) / (PULL_B[1] - PULL_B[0])), ROLL_AB)
-    elif t >= PUSH_B[0]:
-        m, r = flag_mark(q(t, 1 / 30))
-        cam = push(base, m, 1.03 * HALF_DIAG / r, seam_ease((t - PUSH_B[0]) / (PUSH_B[1] - PUSH_B[0])), ROLL_BC)
+    portal = None
+    if t >= PORTAL_B[0]:
+        e = seam_ease((t - PORTAL_B[0]) / (PORTAL_B[1] - PORTAL_B[0]))
+        cam = push(base, wheel_gap(wr), 70.0, e)
+        portal = (wheel_mask(wr), sC)
     else:
         cam = base
     z = cam[2]
     bg = [("sky", g(Wd.sky("day", t), -1700, -760))]
     if z < 8:
-        bg.append(("back", raster("day", "back", -1900 - 60 * t, -600, 1.0)))
+        bg.append(("back", raster("day", "back", -1900 - 0.063 * sdist, -600, 1.0)))
     with E.line_weight(z):
-        bg.append(("mid", ride_ground(t, V_RIDE)))
-    with E.line_weight(S * z):
-        svg, _ = chariot(tp, a_over=a_over, gallop=1.0, wheel_rot=wr)
-    fg = [("chars", ride_dust(t, V_RIDE) + svg)]
-    if z < 4:
+        bg.append(("mid", ride_ground(sdist, 1.0)))
+    with E.line_weight(z):
+        svg, _ = chariot(tp, a_over=a_over, gallop=gal, wheel_rot=wr)
+    chars = ride_dust(t, V_RIDE, gal) + svg
+    if t < 8.4:
+        u = clamp((t - 7.4) / 1.0)
+        with E.line_weight(z):
+            chars += dust_cloud(180 - (sdist - ride_s(7.4)) * 1.1, -430, 1250 * (1 - 0.35 * u), "dcb", t)
+    fg = [("chars", chars)]
+    if z < 4 and gal > 0.05:
         r = rng("bfd")
         o = []
         for i in range(5):
-            x = (r.uniform(0, 6000) - V_RIDE * 1.6 * t) % 6000 - 3000
-            o.append(puff(x, r.uniform(150, 420), r.uniform(120, 220), 0.5, f"bfd{i}"))
+            x = (r.uniform(0, 6000) - 1.6 * sdist) % 6000 - 3000
+            o.append(puff(x, r.uniform(150, 420), r.uniform(120, 220), 0.5 * gal, f"bfd{i}"))
         fg.append(("fg", "".join(o)))
-    blur = 5 * ease((z - 1.6) / 0.8) if z < 6 else 0.0
-    return bg, fg, cam, blur, REF_B
+    out = (bg, fg, cam, blur_for(z, 5, 1.6), REF_B)
+    return out + (portal,) if portal else out
 
 
 # ====================================================================== scene C: the other side
 REF_C = (500.0, -650.0)
-DRONA = (780.0, -30.0, 0.95)
 ROWS_C = [(-470, 0.8, 0), (-420, 1.0, 1), (-350, 1.3, 2), (-270, 1.7, 3)]
 
 
@@ -562,30 +628,18 @@ def c_ground():
 DRONA_CH = (1400.0, 0.0)                # Drona's chariot (mirrored: it faces the Pandavas, to the left)
 BHISHMA = (-200.0, 0.0)
 CAM_C = [
-    (12.4, (1420, -1150, 1.3, 0.0)),
-    (13.6, (1455, -850, 1.45, 0.0)),     # down the pole: his teacher
-    (14.6, (820, -480, 0.6, 0.0)),       # his cousins, rank on rank
-    (15.6, (380, -470, 0.62, 0.0)),      # his kin
-    (16.6, (-140, -720, 1.45, 0.0)),     # his grandsire, who raises a hand to bless him
-    (16.9, (-130, -735, 1.5, 0.0)),
+    (11.5, (1150, -650, 0.6, 0.0)),      # seen through the spokes of Arjuna's wheel
+    (12.8, (1330, -780, 0.95, 0.0)),
+    (13.8, (1455, -850, 1.45, 0.0)),     # his teacher
+    (14.8, (820, -480, 0.6, 0.0)),       # his cousins, rank on rank
+    (15.8, (380, -470, 0.62, 0.0)),      # his kin
+    (16.9, (-150, -760, 1.35, 0.0)),     # his grandsire, who raises a hand to bless him
+    (19.5, (-160, -770, 1.5, 0.0)),
 ]
-PULL_C = (12.4, 13.6)
-PUSH_C = (16.9, 17.8)
 
 
 def c_arm(t):
-    return 1.2 * ease((t - 16.1) / 0.7)
-
-
-def drona_flag_world(t):
-    m, r = flag_mark(q(t, 1 / 30))
-    return (DRONA_CH[0] - m[0], DRONA_CH[1] + m[1]), r
-
-
-def bhishma_hand_world(t):
-    sway = math.sin(t * 1.4) * 0.6
-    p = tf(mark("bh_hand")[0], 70, -620, -c_arm(t) * 120)
-    return tf(p, BHISHMA[0], BHISHMA[1], sway, 1.0), sway
+    return 1.2 * ease((t - 16.5) / 0.8)
 
 
 @functools.lru_cache(maxsize=256)
@@ -604,56 +658,65 @@ def _drona_chariot(tq, line):
 
 
 def sC(t):
-    base = drift(glide(t, CAM_C), t)
-    hand, sway = bhishma_hand_world(t)
-    if t < PULL_C[1]:
-        m, r = drona_flag_world(t)
-        cam = push(base, m, 1.03 * HALF_DIAG / r, 1 - seam_ease((t - PULL_C[0]) / (PULL_C[1] - PULL_C[0])), ROLL_BC)
-    elif t >= PUSH_C[0]:
-        cam = push(base, hand, zfill("bh_hand", 1.0), seam_ease((t - PUSH_C[0]) / (PUSH_C[1] - PUSH_C[0])))
-    else:
-        cam = base
+    cam = drift(glide(t, CAM_C), t)
     z = cam[2]
-    bg = [("sky", g(Wd.sky("day", t), -1500, -1000))]
-    if z < 8:
-        bg.append(("back", raster("day", "back", -1300, -860, 1.0)))
-    bg.append(("far", c_ground()))
-    far = []
-    if z < 12:
-        far.append(_rows_c(lw_for(1.3 * z)))
-        with E.line_weight(1.3 * z):
-            for i, x in enumerate(range(-1200, 2100, 260)):
-                far.append(g(P.banner(0, 0, 230, t, f"bnc{i}", CRIMSON if i % 2 else GOLD), x, -470 + (i % 2) * 60,
-                             0, 1.6))
+    sway = math.sin(t * 1.4) * 0.6
+    bg = [("sky", g(Wd.sky("day", t), -1500, -1000)), ("back", raster("day", "back", -1300, -860, 1.0)),
+          ("far", c_ground())]
+    far = [_rows_c(lw_for(1.3 * z))]
+    with E.line_weight(1.3 * z):
+        for i, x in enumerate(range(-1200, 2100, 260)):
+            far.append(g(P.banner(0, 0, 230, t, f"bnc{i}", CRIMSON if i % 2 else GOLD), x, -470 + (i % 2) * 60, 0, 1.6))
     bg.append(("far", "".join(far)))
     blink_b = (t % 3.3) > 3.18 and 14.0 < t < 16.0
-    lw = lw_for(z)
-    el = g(_drona_chariot(q(t, 1 / 30), lw), DRONA_CH[0], DRONA_CH[1], 0, 1, sx=-1)
+    el = g(_drona_chariot(q(t, 1 / 30), lw_for(z)), DRONA_CH[0], DRONA_CH[1], 0, 1, sx=-1)
     with E.line_weight(z):
         el += g(P.elder("bhishma", "eldC", arm=round(c_arm(t), 3), blink=blink_b), BHISHMA[0], BHISHMA[1], sway, 1.0)
-    fg = [("chars", el)]
-    if z < 4:
-        fg.append(("chars", Wd.motes(t, region=(-800, -1400, 1600, 200), n=40, key="mc")))
-    blur = 4 * ease((z - 1.3) / 0.5) if z < 6 else 0.0
-    return bg, fg, cam, blur, REF_C
+    fg = [("chars", el), ("chars", Wd.motes(t, region=(-800, -1400, 1600, 200), n=40, key="mc"))]
+    return bg, fg, cam, blur_for(z, 4, 1.3), REF_C
 
 
 # ====================================================================== scene D: the bow slips
 REF_D = (0.0, -650.0)
 BG_D = (-3380.0, -1093.0, 1.3)       # field rasters behind the chariot: Kaurava lines across the field
 SKY_OFF = (400.0, -800.0)            # the sky's own sun far out of shot: these sets carry a sun of their own
-SUN_D = (330.0, -1380.0, 150.0)
 CAM_D = [
-    (17.8, (110, -700, 2.4, 0.0)),
-    (19.0, (-20, -930, 2.1, 0.0)),       # up from the shaking hand to his face
-    (19.9, (40, -700, 2.35, 0.0)),       # back on the hands as Gandiva slips
+    (17.8, (40, -760, 1.6, 0.0)),
+    (19.3, (60, -720, 1.9, 0.0)),        # his hands on Gandiva, shaking
+    (20.0, (40, -700, 2.35, 0.0)),       # it slips
     (21.2, (-40, -540, 1.75, 0.0)),      # follow it down
     (21.7, (-50, -560, 1.75, 0.0)),
     (22.4, (-90, -720, 2.25, 0.0)),      # his face as he sinks: I will not fight
+    (22.9, (-60, -740, 2.2, 0.0)),
 ]
-PULL_D = (17.8, 19.0)
-PUSH_D = (22.5, 23.6)
+PULL_D = (17.8, 19.3)
+ORBIT_DE = (22.6, 23.6, 24.9)       # revolve behind Krishna's head: start, seam, settle
+ORB_DX = 1500.0
 STORY_D = [(17.8, 17.1), (22.6, 21.9), (23.6, 22.9)]
+BOW_IN = [(-8, 441), (6, 369), (49, 202), (53, 0), (49, -202), (6, -369), (-8, -441)]
+BOW_MARK, BOW_Z = (12.0, -205.0), 32.0
+
+
+def bow_interior():
+    from kit import catmull
+    pts = [(x - 10 if x > 0 else x + 3, y) for x, y in BOW_IN]
+    c = catmull(pts, res=8)
+    return [(float(x), float(y)) for x, y in c] + [(-5, -441), (-5, 441)]
+
+
+@functools.lru_cache(maxsize=None)
+def hair_mark():
+    old = kit.LINE[0]
+    kit.LINE[0] = 0.45
+    try:
+        svg, _, _ = F.krishna("calm", af=(-74, -16), ab=(-56, -34), hf="rein", hb="rein")
+    finally:
+        kit.LINE[0] = old
+    a = _render_local(svg, -100, -760, 60, 40)
+    m = np.abs(a - _hex(mix(INK, BLUE, 0.18))[None, None, :]).sum(2) < 24
+    d = distance_transform_edt(m)
+    iy, ix = np.unravel_index(np.argmax(d), d.shape)
+    return (-100 + (ix + 0.5) / 40, -760 + (iy + 0.5) / 40), d[iy, ix] / 40
 
 
 def sD(t):
@@ -661,12 +724,16 @@ def sD(t):
     base = drift(glide(t, CAM_D), t)
     with E.line_weight(2.0):
         _, info = chariot(tp)
-    if t < PULL_D[1]:
-        m = info["fore_pt"](mark("a_palm")[0])
-        cam = push(base, m, zfill("a_palm", 1.0), 1 - seam_ease((t - PULL_D[0]) / (PULL_D[1] - PULL_D[0])))
-    elif t >= PUSH_D[0]:
-        m, r = sun_mark(*SUN_D)
-        cam = push(base, m, 1.03 * HALF_DIAG / r, seam_ease((t - PUSH_D[0]) / (PUSH_D[1] - PUSH_D[0])))
+    portal, dx = None, 0.0
+    if t < PULL_D[1] and info["grip"]:
+        m = info["bow_pt"](BOW_MARK)
+        cam = push(base, m, BOW_Z, 1 - seam_ease((t - PULL_D[0]) / (PULL_D[1] - PULL_D[0])))
+    elif t >= ORBIT_DE[0]:
+        e = seam_ease((t - ORBIT_DE[0]) / (ORBIT_DE[1] - ORBIT_DE[0]))
+        hm, hr = hair_mark()
+        m = tf(hm, K0[0], K0[1], 0, 1, sx=info["face"])
+        cam = push(base, m, 1.03 * HALF_DIAG / hr, e)
+        dx = -ORB_DX * e
     else:
         cam = base
     z = cam[2]
@@ -674,14 +741,20 @@ def sD(t):
     bg = [("sky", g(Wd.sky("day", t), *SKY_OFF))]
     if z < 8:
         bg.append(("back", raster("day", "back", tx, ty, sc) + raster("day", "field", tx, ty, sc)))
+    bg = slide(bg, dx)
     with E.line_weight(z):
-        bg.append(("mid", sun_disc(*SUN_D, key="sunD")))
-        svg, _ = chariot(tp)
+        svg, info2 = chariot(tp)
+    if t < PULL_D[1] and info2["grip"]:
+        inner = poly([info2["bow_pt"](p) for p in bow_interior()], "#ffffff")
+        cover = f'<g filter="url(#blk)">{info2["over_bow"]}</g>'
+        flt = ('<defs><filter id="blk"><feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  '
+               '0 0 0 1 0"/></filter></defs>')
+        portal = (flt + inner + cover, sC)
     fg = [("chars", svg)]
     if z < 4:
         fg.append(("chars", Wd.motes(t, region=(-700, -1400, 700, -200), n=30, key="md")))
-    blur = 6.0 if z < 3.5 else 0.0
-    return bg, fg, cam, blur, REF_D
+    out = (bg, fg, cam, blur_for(z, 6, 1.2), REF_D)
+    return out + (portal,) if portal else out
 
 
 # ====================================================================== scene E: the teaching (reverse angle)
@@ -690,7 +763,7 @@ BG_E = (-520.0, -1033.0, 1.3)
 SUN_E = (-200.0, -890.0, 210.0)      # sits right behind Krishna's head: a halo
 CAM_E = [
     (23.6, (-60, -880, 1.4, 0.0)),
-    (24.9, (-190, -900, 2.0, 0.0)),      # Krishna smiles, haloed by the sun
+    (24.9, (-200, -880, 1.9, 0.0)),      # Krishna smiles, haloed by the sun
     (26.0, (-185, -895, 2.3, 0.0)),
     (27.0, (40, -720, 2.2, 0.0)),        # Partha looks up
     (28.2, (-160, -880, 2.3, 0.0)),      # the soul never dies
@@ -700,7 +773,6 @@ CAM_E = [
     (32.8, (-60, -820, 1.65, 0.0)),      # then see: the touch
     (33.9, (10, -830, 2.0, 0.0)),
 ]
-PULL_E = (23.6, 24.9)
 PUSH_E = (33.9, 35.4)
 
 
@@ -714,12 +786,17 @@ def sE(t):
     base = drift(glide(t, CAM_E), t)
     with E.line_weight(2.0):
         _, info = chariot(tp, a_over=a_over, k_face=-1.0)
-    if t < PULL_E[1]:
-        m, r = sun_mark(*SUN_E, off=(-0.62, -0.36))
-        cam = push(base, m, 1.03 * HALF_DIAG / r, 1 - seam_ease((t - PULL_E[0]) / (PULL_E[1] - PULL_E[0])))
+    dx = 0.0
+    if t < ORBIT_DE[2]:
+        e = seam_ease((t - ORBIT_DE[1]) / (ORBIT_DE[2] - ORBIT_DE[1]))
+        hm, hr = hair_mark()
+        m = tf(hm, K0[0], K0[1], 0, 1, sx=-1.0)
+        m = (-m[0], m[1])                    # the whole chariot is mirrored in this scene
+        cam = push(base, m, 1.03 * HALF_DIAG / hr, 1 - e)
+        dx = ORB_DX * (1 - e)
     elif t >= PUSH_E[0]:
         p = info["a_pt"](mark("a_glow")[0])
-        p = (-p[0], p[1])                    # the whole chariot is mirrored in this scene
+        p = (-p[0], p[1])
         cam = push(base, p, zfill("a_glow", 1.0), seam_ease((t - PUSH_E[0]) / (PUSH_E[1] - PUSH_E[0])))
     else:
         cam = base
@@ -728,19 +805,19 @@ def sE(t):
     bg = [("sky", g(Wd.sky("day", t), *SKY_OFF))]
     if z < 8:
         bg.append(("back", raster("day", "back", tx, ty, sc) + raster("day", "field", tx, ty, sc)))
+    bg = slide(bg, dx)
     with E.line_weight(z):
         bg.append(("mid", sun_disc(*SUN_E, key="sunE")))
         svg, _ = chariot(tp, a_over=a_over, k_face=-1.0)
     chars = place(svg, 0, 0, 1.0, sx=-1)
     if tp >= 33.4 and z < 40:
-        e = info["a_pt"]((-4, -92))
+        e_ = info["a_pt"]((-4, -92))
         op = ease((tp - 33.4) / 0.6)
-        chars += Wd.rays(-e[0], e[1], 20, 260, 18, t * 20, 0.5 * op, key="ds")
+        chars += Wd.rays(-e_[0], e_[1], 20, 260, 18, t * 20, 0.5 * op, key="ds")
     fg = [("chars", chars)]
     if z < 4:
         fg.append(("chars", Wd.motes(t, region=(-800, -1400, 700, -300), n=30, key="me")))
-    blur = 6.0 if z < 3.5 else 0.0
-    return bg, fg, cam, blur, REF_E
+    return bg, fg, cam, blur_for(z, 6, 1.2), REF_E
 
 
 # ====================================================================== scene F: time stops
@@ -818,7 +895,7 @@ CAM_G = [
     (47.6, (0, -1520, 0.285, 0.0)),
 ]
 PUSH_G = (47.6, 49.2)
-ROLL_GH = 24.0
+ROLL_GH = 0.0
 
 
 def g_ctrl(t):
@@ -1027,7 +1104,7 @@ def j_flash(t):
 
 
 # ====================================================================== the reel
-SCENES = [(0.0, sA), (7.4, sB), (12.4, sC), (17.8, sD), (23.6, sE), (35.4, sF), (40.4, sG), (49.2, sH),
+SCENES = [(0.0, sA), (7.4, sB), (12.8, sC), (17.8, sD), (23.6, sE), (35.4, sF), (40.4, sG), (49.2, sH),
           (55.8, sI), (61.2, sJ)]
 
 CAPS = [
@@ -1059,12 +1136,25 @@ def scene_at(t):
     return fn
 
 
+def portal_mask(body, cam, ref):
+    m = E.rasterise([("chars", body)], cam, ref)
+    a = np.asarray(m).astype(np.float32)
+    return a[..., 0] / 255.0 * a[..., 3] / 255.0
+
+
 def frame(t):
-    bg, fg, cam, blur, ref = scene_at(t)(t)
-    wl = wipe_layer(t)
-    if wl:
-        fg = fg + [("screen", wl)]
+    res = scene_at(t)(t)
+    bg, fg, cam, blur, ref = res[:5]
     img = E.compose(bg, fg, cam, blur, ref)
+    if len(res) > 5 and res[5]:
+        body, other = res[5]
+        k = portal_mask(body, cam, ref)
+        if k.max() > 0.002:
+            ob = other(t)
+            oimg = E.compose(*ob[:5])
+            k = k[..., None]
+            img = Image.fromarray((np.asarray(oimg, np.float32) * k + np.asarray(img, np.float32) * (1 - k))
+                                  .round().clip(0, 255).astype(np.uint8))
     fl = j_flash(t) if t >= 61.2 else 0.0
     if fl > 0.005:
         a = np.asarray(img).astype(np.float32)
