@@ -60,17 +60,18 @@ def layer_img(mode, name, op=1.0):
     return f'<image href="layers/{mode}_{name}.png" x="{x0}" y="{y0}" width="{x1 - x0}" height="{y1 - y0}"{o}/>'
 
 
-def cam_tf(cam, depth):
+def cam_tf(cam, depth, ref=None):
     x, y, z, r = cam
     d = depth
-    xd = REF[0] + (x - REF[0]) * d
-    yd = REF[1] + (y - REF[1]) * d
+    R = ref or REF
+    xd = R[0] + (x - R[0]) * d
+    yd = R[1] + (y - R[1]) * d
     zd = z ** d if d <= 1 else z * (1 + (d - 1) * 0.15)
     return f"translate({W / 2},{H / 2}) rotate({r * d:.3f}) scale({zd:.5f}) translate({-xd:.2f},{-yd:.2f})"
 
 
-def rasterise(items, cam):
-    body = "".join(f'<g transform="{cam_tf(cam, DEPTH[k])}">{s}</g>' for k, s in items)
+def rasterise(items, cam, ref=None):
+    body = "".join(s if k == "screen" else f'<g transform="{cam_tf(cam, DEPTH[k], ref)}">{s}</g>' for k, s in items)
     svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">{body}</svg>'
     p = os.path.join(OUT, f"_frame{os.getpid()}.svg")
     with open(p, "w") as f:
@@ -79,11 +80,11 @@ def rasterise(items, cam):
     return Image.open(io.BytesIO(png)).convert("RGBA")
 
 
-def compose(bg, fg, cam, blur=0.0):
+def compose(bg, fg, cam, blur=0.0, ref=None):
     if blur <= 0.3:
-        return rasterise(bg + fg, cam).convert("RGB")
-    b = rasterise(bg, cam).filter(ImageFilter.GaussianBlur(blur))
-    f = rasterise(fg, cam)
+        return rasterise(bg + fg, cam, ref).convert("RGB")
+    b = rasterise(bg, cam, ref).filter(ImageFilter.GaussianBlur(blur))
+    f = rasterise(fg, cam, ref)
     b.alpha_composite(f)
     return b.convert("RGB")
 
