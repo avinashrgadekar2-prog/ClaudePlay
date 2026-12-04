@@ -39,7 +39,7 @@ def wheel(rot=0.0, key="wh"):
     return "".join(o)
 
 
-def chariot_back(key="chb", flag_t=0.0, still=False):
+def chariot_back(key="chb", flag_t=0.0, still=False, emblem="monkey"):
     """Behind the riders: far wall, flag pole and the monkey flag."""
     o = []
     o.append(shape([(-236, FLOOR), (250, FLOOR), (262, WALL_TOP + 40), (-232, WALL_TOP + 30)], SHADE_DK, key + "fw",
@@ -60,9 +60,17 @@ def chariot_back(key="chb", flag_t=0.0, still=False):
         pts_bot.append((x, -1300 + 170 * (1 - u * 0.6) + wave + u * 6))
     fl = pts_top + pts_bot[::-1]
     o.append(shape(fl, CRIMSON, key + "fl", w=3.4, parts=3, jit=0.6))
-    # emblem: gold monkey face in a ring
     ex = -198 + 0.36 * 300
     ey = -1300 + 78 + math.sin(0.36 * 5 - t * 7) * 22 * 0.36
+    if emblem == "pot":    # Drona: the kamandalu, a gold water pot
+        o.append(shape(ellipse_pts(ex, ey + 10, 30, 26, 14), GOLD, key + "pot", w=2.8))
+        o.append(shape([(ex - 12, ey - 14), (ex + 12, ey - 14), (ex + 10, ey - 30), (ex - 10, ey - 30)], GOLD,
+                       key + "pn", w=2.4))
+        o.append(ink([(ex + 26, ey + 2), (ex + 44, ey - 14), (ex + 52, ey - 12)], w=3, key=key + "sp", col=GOLD))
+        o.append(ink([(ex - 26, ey + 6), (ex - 18, ey + 6)], w=2, key=key + "pl"))
+        o.append(dash_row([pts_bot[0], pts_bot[4], pts_bot[8]], key + "fd", dash=6, gap=6, w=1.6, col=GOLD))
+        return "".join(o)
+    # emblem: gold monkey face in a ring
     o.append(shape(ellipse_pts(ex, ey, 40, 40, 14), GOLD, key + "em", w=2.8))
     o.append(shape(ellipse_pts(ex, ey + 4, 26, 24, 12), mix(GOLD, CRIMSON, 0.45), key + "mf", w=2.2))
     o.append(fill(ellipse_pts(ex, ey + 12, 15, 10, 10), PALE, key + "mz", jit=0.2))

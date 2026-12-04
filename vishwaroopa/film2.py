@@ -80,13 +80,13 @@ def drift(cam, t, amt=1.0):
     return (x + amt * 9 * math.sin(t * 0.7) / z, y + amt * 6 * math.sin(t * 0.55 + 1) / z, z, r)
 
 
-def push(c0, m, zf, e):
+def push(c0, m, zf, e, rf=0.0):
     """Camera from c0 toward mark m filling the frame at zoom zf (e: 0..1). The mark slides to the centre on screen
     while the zoom runs exponentially, so it never swings out of frame."""
     x0, y0, z0, r0 = c0
     z = math.exp(lerp(math.log(z0), math.log(zf), e))
     sx_, sy_ = (m[0] - x0) * z0 * (1 - e), (m[1] - y0) * z0 * (1 - e)
-    return (m[0] - sx_ / z, m[1] - sy_ / z, z, r0 * (1 - e))
+    return (m[0] - sx_ / z, m[1] - sy_ / z, z, lerp(r0, rf, e))
 
 
 def seam_ease(u):
@@ -124,6 +124,13 @@ def mark(name):
             svg, guess, col, win = V._head("fierce", "vwhf"), (0.0, -57.0), mix(CRIMSON, INK, 0.62), 40
         elif name == "k_eye":
             svg, guess, col, win = C.k_head("divine", "vwhk"), (22.0, -90.0), WHITE, 24
+        elif name == "hub":
+            svg, guess, col, win = P.wheel(0.0), (-40.0, -210.0), GOLD, 40
+        elif name == "bh_hand":
+            svg = shape(ellipse_pts(13, 214, 16, 18, 10), SKIN, "eldChf", w=2.6)
+            guess, col, win = (13.0, 214.0), SKIN, 44
+        elif name == "a_palm":
+            svg, guess, col, win = C.a_fore("f", "grip"), (2.0, 140.0), SKIN, 40
         else:
             raise KeyError(name)
     finally:
@@ -199,7 +206,14 @@ def chariot(tp, *, a_over=None, k_over=None, k_op=None, k_face=None, gallop=0.0,
     def k_pt(p):
         return tf(tf(p, kn[0], kn[1], k_s["head_rot"]), K0[0], K0[1], 0, 1, sx=fsx)
 
-    return "".join(ch), dict(a_pt=a_pt, k_pt=k_pt, dy=dy, a_s=a_s, face=face)
+    a1, a2 = q(a_s["af"][0], 0.5), q(a_s["af"][1], 0.5)
+    shx, shy = C.SH_F[0], C.SH_F[1] + a_s["breathe"] * 0.5
+    ex, ey = shx - math.sin(math.radians(a1)) * C.UA, shy + math.cos(math.radians(a1)) * C.UA
+
+    def fore_pt(p):
+        return tf(tf(p, ex, ey, a1 + a2), A0[0], A0[1] + dy, lean)
+
+    return "".join(ch), dict(a_pt=a_pt, k_pt=k_pt, fore_pt=fore_pt, dy=dy, a_s=a_s, face=face)
 
 
 def place(svg, X, Y, S, sx=1):
@@ -279,6 +293,20 @@ def birds(t, frozen_at=None, n=7, x0=1100, y0=-300, key="bd"):
         o.append(ink([(bx - 34, by + f), (bx - 14, by - 5), (bx, by), (bx + 14, by - 5), (bx + 34, by + f)], w=3.4,
                      key=f"{key}{i}"))
     return "".join(o)
+
+
+SUN_COL = mix(GOLD, PALE, 0.55)
+
+
+def sun_disc(x, y, r, key="sd"):
+    """The day sun as a solid disc (mid depth so the camera can travel into it); fill point = sun_mark."""
+    return (fill(ellipse_pts(x, y, r * 2.4, r * 2.4, 40), PALE, key + "h2", jit=0, op=0.22) +
+            fill(ellipse_pts(x, y, r * 1.6, r * 1.6, 36), PALE, key + "h", jit=0, op=0.4) +
+            shape(ellipse_pts(x, y, r, r, 32), SUN_COL, key, w=4) + C.glint(x - r * 0.33, y - r * 0.33, r * 0.18, key + "g"))
+
+
+def sun_mark(x, y, r, off=(0.3, 0.3)):
+    return (x + off[0] * r, y + off[1] * r), r * (1 - math.hypot(*off)) - 6
 
 
 def white_disc(x, y, r, key="wd"):
@@ -371,7 +399,7 @@ def occluder(kind, u, sgn, t):
     return "".join(o)
 
 
-WIPES = [(6.8, 8.0, "panel", +1), (17.2, 18.4, "banner", -1), (23.0, 24.2, "scarf", -1)]
+WIPES = []
 
 
 def wipe_layer(t):
@@ -388,20 +416,28 @@ CAM_A = [
     (0.0, (1700, -1700, 0.62, 0.0)),
     (2.6, (1350, 250, 0.42, 0.0)),
     (4.4, (1120, 560, 0.52, 0.0)),
-    (6.2, (1180, 720, 0.82, 0.0)),
-    (7.4, (1380, 790, 1.05, 0.0)),
+    (6.0, (1180, 760, 0.9, 0.0)),
+    (7.4, (1300, 880, 1.0, 0.0)),
 ]
+PUSH_A = (6.0, 7.4)
+ROLL_AB = -100.0
 
 
 def sA(t):
     cam = drift(glide(t, CAM_A), t)
+    if t >= PUSH_A[0]:
+        cx = Fm.chariot_x(t)
+        hub = (cx + CS * mark("hub")[0][0], CY + CS * mark("hub")[0][1])
+        cam = push(cam, hub, zfill("hub", CS), seam_ease((t - PUSH_A[0]) / (PUSH_A[1] - PUSH_A[0])), ROLL_AB)
     dt = t - 3.75
     if 0 <= dt < 0.8:
         sh = 10 * math.exp(-6 * dt) * math.sin(60 * dt)
         cam = (cam[0] + sh / cam[2], cam[1] + 0.6 * sh / cam[2], cam[2], cam[3])
     z = cam[2]
-    bg = [("sky", Wd.sky("day", t)), ("back", E.layer_img("day", "back"))]
-    mid = E.layer_img("day", "field")
+    bg = [("sky", Wd.sky("day", t))]
+    if z < 8:
+        bg.append(("back", E.layer_img("day", "back")))
+    mid = E.layer_img("day", "field") if z < 8 else ""
     with E.line_weight(0.3 * z):
         mid += Wd.elders(t)
     with E.line_weight(z):
@@ -413,7 +449,9 @@ def sA(t):
     with E.line_weight(CS * z):
         svg, _ = chariot(t, gallop=Fm.gallop(t), wheel_rot=-(cx - 760) / (P.WHEEL_R * CS) * 57.3)
     chars = place(svg, cx, CY, CS) + Fm.dust_trail(t)
-    fg = [("chars", chars), ("chars", Wd.motes(t)), ("fg", Wd.fg_dust(t))]
+    fg = [("chars", chars)]
+    if z < 4:
+        fg += [("chars", Wd.motes(t)), ("fg", Wd.fg_dust(t))]
     return bg, fg, cam, 0.0, None
 
 
@@ -422,13 +460,23 @@ REF_B = (100.0, -700.0)
 V_RIDE = 950.0
 CAM_B = [
     (7.4, (180, -430, 1.3, 0.0)),        # wheel and panel, horses at full gallop
-    (8.1, (200, -560, 1.35, 0.0)),
+    (8.4, (200, -520, 1.35, 0.0)),
     (8.9, (215, -840, 1.9, 0.0)),        # crane up: Krishna at the reins
     (9.7, (205, -850, 2.0, 0.0)),
     (10.6, (-40, -960, 2.35, -2.0)),     # Arjuna, the archer, heroic and low
-    (11.3, (-30, -975, 2.45, -2.0)),
+    (11.3, (-30, -985, 2.3, -2.0)),
 ]
+PULL_B = (7.4, 8.5)
 PUSH_B = (11.3, 12.4)
+ROLL_BC = 70.0
+
+
+def flag_mark(flag_t, u=0.68):
+    """A point well inside the waving flag cloth (chariot-local), and its safe radius."""
+    wave = math.sin(u * 5 - flag_t * 7) * 22 * u
+    top = -1300 + wave - u * 10
+    bot = -1300 + 170 * (1 - u * 0.6) + wave + u * 6
+    return (-198 + u * 300, (top + bot) / 2), (bot - top) / 2 - 12
 
 
 def b_state(t):
@@ -446,9 +494,12 @@ def sB(t):
     S = 1.0
     with E.line_weight(S * 2.0):
         _, info = chariot(tp, a_over=a_over, gallop=1.0, wheel_rot=wr)
-    if t >= PUSH_B[0]:
-        p = info["a_pt"](mark("a_look")[0])
-        cam = push(base, p, zfill("a_look", S), seam_ease((t - PUSH_B[0]) / (PUSH_B[1] - PUSH_B[0])))
+    if t < PULL_B[1]:
+        hub = mark("hub")[0]
+        cam = push(base, hub, zfill("hub", S), 1 - seam_ease((t - PULL_B[0]) / (PULL_B[1] - PULL_B[0])), ROLL_AB)
+    elif t >= PUSH_B[0]:
+        m, r = flag_mark(q(t, 1 / 30))
+        cam = push(base, m, 1.03 * HALF_DIAG / r, seam_ease((t - PUSH_B[0]) / (PUSH_B[1] - PUSH_B[0])), ROLL_BC)
     else:
         cam = base
     z = cam[2]
@@ -472,7 +523,7 @@ def sB(t):
 
 
 # ====================================================================== scene C: the other side
-REF_C = (350.0, -600.0)
+REF_C = (500.0, -650.0)
 DRONA = (780.0, -30.0, 0.95)
 ROWS_C = [(-470, 0.8, 0), (-420, 1.0, 1), (-350, 1.3, 2), (-270, 1.7, 3)]
 
@@ -505,28 +556,58 @@ def c_ground():
     return "".join(o)
 
 
+DRONA_CH = (1400.0, 0.0)                # Drona's chariot (mirrored: it faces the Pandavas, to the left)
+BHISHMA = (-200.0, 0.0)
 CAM_C = [
-    (12.4, (20, -700, 1.7, 0.0)),
-    (13.9, (30, -690, 1.55, 0.0)),       # his grandsire (raises a hand)
-    (14.3, (40, -690, 1.55, 0.0)),
-    (15.3, (DRONA[0] - 10, -690, 1.55, 0.0)),   # his teacher
-    (15.6, (DRONA[0] - 5, -680, 1.6, 0.0)),
-    (16.8, (420, -480, 0.62, 0.0)),      # his own blood, rank on rank
-    (17.8, (300, -470, 0.6, 0.0)),
+    (12.4, (1420, -1150, 1.3, 0.0)),
+    (13.6, (1455, -850, 1.45, 0.0)),     # down the pole: his teacher
+    (14.6, (820, -480, 0.6, 0.0)),       # his cousins, rank on rank
+    (15.6, (380, -470, 0.62, 0.0)),      # his kin
+    (16.6, (-140, -720, 1.45, 0.0)),     # his grandsire, who raises a hand to bless him
+    (16.9, (-130, -735, 1.5, 0.0)),
 ]
-PULL_C = (12.4, 13.9)
+PULL_C = (12.4, 13.6)
+PUSH_C = (16.9, 17.8)
 
 
-def bhishma_eye_world(t):
-    sway = math.sin(t * 1.4) * 0.8
-    return tf(mark("bhishma")[0], 0, 0, sway, 1.0), sway
+def c_arm(t):
+    return 1.2 * ease((t - 16.1) / 0.7)
+
+
+def drona_flag_world(t):
+    m, r = flag_mark(q(t, 1 / 30))
+    return (DRONA_CH[0] - m[0], DRONA_CH[1] + m[1]), r
+
+
+def bhishma_hand_world(t):
+    sway = math.sin(t * 1.4) * 0.6
+    p = tf(mark("bh_hand")[0], 70, -620, -c_arm(t) * 120)
+    return tf(p, BHISHMA[0], BHISHMA[1], sway, 1.0), sway
+
+
+@functools.lru_cache(maxsize=256)
+def _drona_chariot(tq, line):
+    old = kit.LINE[0]
+    kit.LINE[0] = line
+    try:
+        blink = (tq % 3.0) > 2.88
+        o = [P.chariot_back("chD", flag_t=tq, emblem="pot"),
+             g(P.elder("drona", "eldD", blink=blink), A0[0], A0[1], 0, 0.95),
+             g(P.team(tq, "tmD", wind=0.4), 640, 0),
+             P.chariot_front("cfD")]
+        return "".join(o)
+    finally:
+        kit.LINE[0] = old
 
 
 def sC(t):
     base = drift(glide(t, CAM_C), t)
-    m, sway = bhishma_eye_world(t)
+    hand, sway = bhishma_hand_world(t)
     if t < PULL_C[1]:
-        cam = push(base, m, zfill("bhishma", 1.0), 1 - seam_ease((t - PULL_C[0]) / (PULL_C[1] - PULL_C[0])))
+        m, r = drona_flag_world(t)
+        cam = push(base, m, 1.03 * HALF_DIAG / r, 1 - seam_ease((t - PULL_C[0]) / (PULL_C[1] - PULL_C[0])), ROLL_BC)
+    elif t >= PUSH_C[0]:
+        cam = push(base, hand, zfill("bh_hand", 1.0), seam_ease((t - PUSH_C[0]) / (PUSH_C[1] - PUSH_C[0])))
     else:
         cam = base
     z = cam[2]
@@ -542,12 +623,11 @@ def sC(t):
                 far.append(g(P.banner(0, 0, 230, t, f"bnc{i}", CRIMSON if i % 2 else GOLD), x, -470 + (i % 2) * 60,
                              0, 1.6))
     bg.append(("far", "".join(far)))
-    arm = 0.5 * ease((t - 13.2) / 0.6) * (1 - ease((t - 15.2) / 0.8))
-    blink_b = (t % 3.3) > 3.18 and t > 14.0
-    blink_d = ((t + 1.4) % 3.0) > 2.88
+    blink_b = (t % 3.3) > 3.18 and 14.0 < t < 16.0
+    lw = lw_for(z)
+    el = g(_drona_chariot(q(t, 1 / 30), lw), DRONA_CH[0], DRONA_CH[1], 0, 1, sx=-1)
     with E.line_weight(z):
-        el = g(P.elder("bhishma", "eldC", arm=round(arm, 2), blink=blink_b), 0, 0, sway, 1.0)
-        el += g(P.elder("drona", "eldD", blink=blink_d), DRONA[0], DRONA[1], math.sin(t * 1.2 + 2) * 0.8, DRONA[2])
+        el += g(P.elder("bhishma", "eldC", arm=round(c_arm(t), 3), blink=blink_b), BHISHMA[0], BHISHMA[1], sway, 1.0)
     fg = [("chars", el)]
     if z < 4:
         fg.append(("chars", Wd.motes(t, region=(-800, -1400, 1600, 200), n=40, key="mc")))
@@ -558,38 +638,57 @@ def sC(t):
 # ====================================================================== scene D: the bow slips
 REF_D = (0.0, -650.0)
 BG_D = (-3380.0, -1093.0, 1.3)       # field rasters behind the chariot: Kaurava lines across the field
+SKY_OFF = (400.0, -800.0)            # the sky's own sun far out of shot: these sets carry a sun of their own
+SUN_D = (330.0, -1380.0, 150.0)
 CAM_D = [
-    (17.8, (-10, -700, 2.3, 0.0)),       # his hands
-    (19.6, (-5, -690, 2.6, 0.0)),        # slow push while they shake
-    (20.3, (-10, -670, 2.5, 0.0)),
-    (21.2, (-40, -540, 1.75, 0.0)),      # follow Gandiva down
+    (17.8, (110, -700, 2.4, 0.0)),
+    (19.0, (-20, -930, 2.1, 0.0)),       # up from the shaking hand to his face
+    (19.9, (40, -700, 2.35, 0.0)),       # back on the hands as Gandiva slips
+    (21.2, (-40, -540, 1.75, 0.0)),      # follow it down
     (21.7, (-50, -560, 1.75, 0.0)),
-    (22.5, (-100, -700, 2.3, 0.0)),      # his face as he sinks
-    (23.6, (-40, -710, 2.2, 0.0)),
+    (22.4, (-90, -720, 2.25, 0.0)),      # his face as he sinks: I will not fight
 ]
-STORY_D = [(17.8, 17.1), (22.6, 21.9), (23.6, 23.35)]
+PULL_D = (17.8, 19.0)
+PUSH_D = (22.5, 23.6)
+STORY_D = [(17.8, 17.1), (22.6, 21.9), (23.6, 22.9)]
 
 
 def sD(t):
     tp = remap(t, STORY_D)
-    cam = drift(glide(t, CAM_D), t)
+    base = drift(glide(t, CAM_D), t)
+    with E.line_weight(2.0):
+        _, info = chariot(tp)
+    if t < PULL_D[1]:
+        m = info["fore_pt"](mark("a_palm")[0])
+        cam = push(base, m, zfill("a_palm", 1.0), 1 - seam_ease((t - PULL_D[0]) / (PULL_D[1] - PULL_D[0])))
+    elif t >= PUSH_D[0]:
+        m, r = sun_mark(*SUN_D)
+        cam = push(base, m, 1.03 * HALF_DIAG / r, seam_ease((t - PUSH_D[0]) / (PUSH_D[1] - PUSH_D[0])))
+    else:
+        cam = base
     z = cam[2]
     tx, ty, sc = BG_D
-    bg = [("sky", g(Wd.sky("day", t), -1650, -800)),
-          ("back", raster("day", "back", tx, ty, sc) + raster("day", "field", tx, ty, sc))]
+    bg = [("sky", g(Wd.sky("day", t), *SKY_OFF))]
+    if z < 8:
+        bg.append(("back", raster("day", "back", tx, ty, sc) + raster("day", "field", tx, ty, sc)))
     with E.line_weight(z):
+        bg.append(("mid", sun_disc(*SUN_D, key="sunD")))
         svg, _ = chariot(tp)
-    fg = [("chars", svg), ("chars", Wd.motes(t, region=(-700, -1400, 700, -200), n=30, key="md"))]
-    return bg, fg, cam, 6.0, REF_D
+    fg = [("chars", svg)]
+    if z < 4:
+        fg.append(("chars", Wd.motes(t, region=(-700, -1400, 700, -200), n=30, key="md")))
+    blur = 6.0 if z < 3.5 else 0.0
+    return bg, fg, cam, blur, REF_D
 
 
 # ====================================================================== scene E: the teaching (reverse angle)
 REF_E = (-80.0, -820.0)
 BG_E = (-520.0, -1033.0, 1.3)
+SUN_E = (-200.0, -890.0, 210.0)      # sits right behind Krishna's head: a halo
 CAM_E = [
-    (23.6, (-60, -800, 1.5, 0.0)),
-    (24.7, (-190, -900, 2.4, 0.0)),      # Krishna smiles
-    (26.0, (-185, -895, 2.5, 0.0)),
+    (23.6, (-60, -880, 1.4, 0.0)),
+    (24.9, (-190, -900, 2.0, 0.0)),      # Krishna smiles, haloed by the sun
+    (26.0, (-185, -895, 2.3, 0.0)),
     (27.0, (40, -720, 2.2, 0.0)),        # Partha looks up
     (28.2, (-160, -880, 2.3, 0.0)),      # the soul never dies
     (29.7, (-150, -885, 2.45, 0.0)),
@@ -598,6 +697,7 @@ CAM_E = [
     (32.8, (-60, -820, 1.65, 0.0)),      # then see: the touch
     (33.9, (10, -830, 2.0, 0.0)),
 ]
+PULL_E = (23.6, 24.9)
 PUSH_E = (33.9, 35.4)
 
 
@@ -606,12 +706,15 @@ def e_story(t):
 
 
 def sE(t):
-    tp = e_story(t)
+    tp = max(23.5, e_story(t))
     a_over = dict(expr="glow") if tp >= 33.4 else None
     base = drift(glide(t, CAM_E), t)
     with E.line_weight(2.0):
         _, info = chariot(tp, a_over=a_over, k_face=-1.0)
-    if t >= PUSH_E[0]:
+    if t < PULL_E[1]:
+        m, r = sun_mark(*SUN_E, off=(-0.62, -0.36))
+        cam = push(base, m, 1.03 * HALF_DIAG / r, 1 - seam_ease((t - PULL_E[0]) / (PULL_E[1] - PULL_E[0])))
+    elif t >= PUSH_E[0]:
         p = info["a_pt"](mark("a_glow")[0])
         p = (-p[0], p[1])                    # the whole chariot is mirrored in this scene
         cam = push(base, p, zfill("a_glow", 1.0), seam_ease((t - PUSH_E[0]) / (PUSH_E[1] - PUSH_E[0])))
@@ -619,10 +722,11 @@ def sE(t):
         cam = base
     z = cam[2]
     tx, ty, sc = BG_E
-    bg = [("sky", g(Wd.sky("day", t), -2250, -420))]
+    bg = [("sky", g(Wd.sky("day", t), *SKY_OFF))]
     if z < 8:
         bg.append(("back", raster("day", "back", tx, ty, sc) + raster("day", "field", tx, ty, sc)))
     with E.line_weight(z):
+        bg.append(("mid", sun_disc(*SUN_E, key="sunE")))
         svg, _ = chariot(tp, a_over=a_over, k_face=-1.0)
     chars = place(svg, 0, 0, 1.0, sx=-1)
     if tp >= 33.4 and z < 40:
@@ -632,7 +736,7 @@ def sE(t):
     fg = [("chars", chars)]
     if z < 4:
         fg.append(("chars", Wd.motes(t, region=(-800, -1400, 700, -300), n=30, key="me")))
-    blur = 6.0 if z < 6 else 0.0
+    blur = 6.0 if z < 3.5 else 0.0
     return bg, fg, cam, blur, REF_E
 
 
@@ -711,6 +815,7 @@ CAM_G = [
     (47.6, (0, -1520, 0.285, 0.0)),
 ]
 PUSH_G = (47.6, 49.2)
+ROLL_GH = 24.0
 
 
 def g_ctrl(t):
@@ -737,7 +842,7 @@ def sG(t):
     base = drift(glide(t, CAM_G), t)
     if t >= PUSH_G[0]:
         m, s = maw_world_g(t, ctrl)
-        cam = push(base, m, zfill("maw", s), seam_ease((t - PUSH_G[0]) / (PUSH_G[1] - PUSH_G[0])))
+        cam = push(base, m, zfill("maw", s), seam_ease((t - PUSH_G[0]) / (PUSH_G[1] - PUSH_G[0])), ROLL_GH)
     else:
         cam = base
     z = cam[2]
@@ -761,11 +866,13 @@ CAM_H = [
     (49.2, (1900, -1500, 0.40, 0.0)),
     (50.8, (1900, -1500, 0.40, 0.0)),    # all warriors rush into his mouths
     (51.7, (1860, -1560, 0.42, 0.0)),
-    (53.0, (1600, -2990, 0.95, 0.0)),    # I am Time
-    (54.4, (1600, -3000, 1.0, 0.0)),
+    (52.7, (1600, -2990, 0.95, 0.0)),    # I am Time
+    (54.0, (1600, -3000, 1.0, 0.0)),
 ]
 PULL_H = (49.2, 50.8)
-PUSH_H = (54.4, 55.8)
+PUSH_H = (54.0, 55.8)
+ROBE = (-20.0, -820.0)     # a plain stretch of his golden robe, form-local
+ROBE_K = 7.0               # screen px per form unit when the robe fills the frame
 
 
 def maw_world_h():
@@ -783,9 +890,10 @@ def sH(t):
     base = drift(glide(t, CAM_H), t)
     if t < PULL_H[1]:
         cam = push(base, maw_world_h(), zfill("maw", V.FIERCE_S * FS),
-                   1 - seam_ease((t - PULL_H[0]) / (PULL_H[1] - PULL_H[0])))
+                   1 - seam_ease((t - PULL_H[0]) / (PULL_H[1] - PULL_H[0])), ROLL_GH)
     elif t >= PUSH_H[0]:
-        cam = push(base, keye_world_h(), zfill("k_eye", 2.6 * FS), seam_ease((t - PUSH_H[0]) / (PUSH_H[1] - PUSH_H[0])))
+        m = (FB[0] + FS * ROBE[0], FB[1] + FS * ROBE[1])
+        cam = push(base, m, ROBE_K / FS, seam_ease((t - PUSH_H[0]) / (PUSH_H[1] - PUSH_H[0])))
     else:
         cam = base
     z = cam[2]
@@ -811,32 +919,33 @@ def sH(t):
 
 # ====================================================================== scene I: Arjuna trembles
 REF_I = (0.0, -900.0)
-FORM_I = (250.0, -80.0, 0.6)
+FORM_I = (350.0, -80.0, 1.0)
 CAM_I = [
-    (55.8, (20, -900, 1.2, 0.0)),
-    (57.3, (20, -920, 1.2, 0.0)),        # trembling under the cosmic form
+    (55.8, (100, -1050, 0.72, 0.0)),
+    (57.4, (100, -1050, 0.72, 0.0)),     # the robe was his: Arjuna trembles beneath the form
     (58.1, (-40, -780, 2.1, 0.0)),       # forgive me
     (59.2, (-30, -760, 1.95, 0.0)),      # he bows
-    (60.3, (0, -1000, 1.1, 0.0)),        # be at peace: light descends
-    (61.2, (0, -1150, 1.0, 0.0)),
+    (60.3, (150, -1250, 0.85, 0.0)),     # be at peace: light descends
+    (61.2, (300, -1650, 0.9, 0.0)),
 ]
-PULL_I = (55.8, 57.3)
-FLOOD_C = (0.0, -1900.0)
+PULL_I = (55.8, 57.4)
+FLOOD_C = (350.0, -1954.0)
 
 
 def i_story(t):
-    return 54.8 if t < 56.5 else 54.8 + (t - 56.5)
+    return 54.8 + max(0.0, t - 56.4)
 
 
 def sI(t):
     tp = i_story(t)
-    a_over = dict(expr="glow", head_rot=-10.0) if t < 56.5 else None
+    a_over = None
     base = drift(glide(t, CAM_I), t)
     with E.line_weight(2.0):
         _, info = chariot(tp, a_over=a_over, k_op=0.0, frozen=True, w=F_FREEZE)
+    fx, fy, fs = FORM_I
     if t < PULL_I[1]:
-        p = info["a_pt"](mark("a_glow")[0])
-        cam = push(base, p, zfill("a_glow", 1.0), 1 - seam_ease((t - PULL_I[0]) / (PULL_I[1] - PULL_I[0])))
+        m = (fx + fs * ROBE[0], fy + fs * ROBE[1])
+        cam = push(base, m, ROBE_K / fs, 1 - seam_ease((t - PULL_I[0]) / (PULL_I[1] - PULL_I[0])))
     else:
         cam = base
     z = cam[2]
@@ -844,9 +953,7 @@ def sI(t):
     bg = [("sky", g(Wd.sky("cosmos", t), -1500, -1500))]
     if z < 8:
         bg.append(("back", raster("cosmos", "back", tx, ty, sc) + raster("cosmos", "field", tx, ty, sc)))
-    if z < 20:
-        fx, fy, fs = FORM_I
-        bg.append(("back", g(V.form(t, line=lw_for(fs * z ** 0.55)), fx, fy, 0, fs)))
+    bg.append(("mid", g(V.form(t, line=lw_for(fs * z)), fx, fy, 0, fs)))
     with E.line_weight(z):
         svg, _ = chariot(tp, a_over=a_over, k_op=0.0, frozen=True, w=F_FREEZE)
     chars = svg
@@ -854,9 +961,10 @@ def sI(t):
         u = ease((t - 60.2) / 1.0)
         chars += Wd.light_pillar(FLOOD_C[0], -700, -4000, 200 + 300 * u, ease((t - 60.2) / 0.3))
         chars += white_disc(FLOOD_C[0], FLOOD_C[1], 1950 * u ** 1.4, "ifl")
-    fg = [("chars", chars), ("chars", Wd.motes(F_FREEZE, frozen_at=F_FREEZE, region=(-800, -1600, 800, -200), n=30,
-                                               key="mi"))]
-    blur = 3.0 if z < 6 else 0.0
+    fg = [("chars", chars)]
+    if z < 3:
+        fg.append(("chars", Wd.motes(F_FREEZE, frozen_at=F_FREEZE, region=(-800, -1600, 800, -200), n=30, key="mi")))
+    blur = 0.0
     return bg, fg, cam, blur, REF_I
 
 
@@ -923,7 +1031,7 @@ CAPS = [
     (0.0, "Kurukshetra."), (1.2, "Two armies"), (2.4, "face to face."), (3.6, "Conches roar."),
     (4.8, "One chariot"), (6.0, "rides out."),
     (7.4, "Krishna"), (8.5, "at the reins."), (9.6, "Arjuna,"), (10.7, "the archer,"), (11.8, "looks across—"),
-    (13.0, "his grandsire,"), (14.2, "his teacher,"), (15.4, "his own blood."), (16.6, "his kin."),
+    (13.0, "his teacher,"), (14.2, "his cousins,"), (15.4, "his kin,"), (16.6, "his grandsire."),
     (17.8, "His hands"), (18.9, "shake."), (20.0, "Gandiva"), (21.1, "slips."), (22.1, "“I will not"),
     (23.0, "fight.”"),
     (24.0, "Krishna"), (25.1, "smiles."), (26.2, "“Why grieve,"), (27.3, "Partha?"), (28.4, "The soul"),
